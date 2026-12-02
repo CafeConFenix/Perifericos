@@ -70,11 +70,11 @@ pub fn scan(api: &mut Option<HidApi>) -> Scan {
         });
 
         let Some(id) = id else { continue };
-        let vendor_page = info.usage_page() >= 0xFF00;
-        // Un dispositivo por tipo; se prefiere la interfaz de fabricante.
+        // Un dispositivo por tipo; se prefiere la interfaz de control del driver.
+        let preferred = id.control_usage_page == Some(info.usage_page());
         match out.found.iter().position(|f| f.id == id) {
             None => out.found.push(Found { id, path: info.path().to_owned() }),
-            Some(i) if vendor_page => out.found[i].path = info.path().to_owned(),
+            Some(i) if preferred => out.found[i].path = info.path().to_owned(),
             _ => {}
         }
     }
