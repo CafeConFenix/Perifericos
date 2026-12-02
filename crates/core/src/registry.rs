@@ -11,6 +11,8 @@ pub enum DeviceKind {
 pub struct DeviceId {
     pub kind: DeviceKind,
     pub name: &'static str,
+    /// Página de uso de la interfaz HID por la que se le habla, si se conoce.
+    pub control_usage_page: Option<u16>,
 }
 
 pub const ASUS_VID: u16 = 0x0B05;
@@ -23,17 +25,31 @@ const GLADIUS3_PIDS: [u16; 2] = [0x1A72, 0x1A70];
 /// sin confirmar con los cascos reales.
 pub const G733_PIDS: [u16; 3] = [0x0AB5, 0x0AB6, 0x0AFE];
 
-// El RK-M75 no tiene IDs conocidos: hay que leerlos del teclado real.
+/// RK-M75: visto en la pestaña de prueba; desaparece al desconectar el teclado.
+pub const SINOWEALTH_VID: u16 = 0x258A;
+pub const RK_M75_PID: u16 = 0x0150;
 
 pub fn identify(vid: u16, pid: u16) -> Option<DeviceId> {
     if vid == ASUS_VID && GLADIUS3_PIDS.contains(&pid) {
         return Some(DeviceId {
             kind: DeviceKind::Mouse,
             name: "ROG Gladius III Wireless AimPoint",
+            control_usage_page: Some(0xFF01),
         });
     }
     if vid == LOGITECH_VID && G733_PIDS.contains(&pid) {
-        return Some(DeviceId { kind: DeviceKind::Headset, name: "Logitech G733" });
+        return Some(DeviceId {
+            kind: DeviceKind::Headset,
+            name: "Logitech G733",
+            control_usage_page: None,
+        });
+    }
+    if vid == SINOWEALTH_VID && pid == RK_M75_PID {
+        return Some(DeviceId {
+            kind: DeviceKind::Keyboard,
+            name: "Royal Kludge RK-M75",
+            control_usage_page: None,
+        });
     }
     None
 }
