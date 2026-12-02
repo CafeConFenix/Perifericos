@@ -1,12 +1,19 @@
-name: build
+name: build-and-release
 
+# Cada vez que se sube algo: prueba el núcleo, compila el .exe y publica un release
+# nuevo (v0.1.1, v0.1.2...) con el ejecutable adjunto.
 on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      APP_VERSION: 0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -14,7 +21,18 @@ jobs:
         run: cargo test -p periferico-core
       - name: Compilar
         run: cargo build --release -p periferico
+      - name: Preparar el ejecutable
+        shell: pwsh
+        run: Copy-Item target/release/periferico.exe Perifericos.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: periferico-windows
-          path: target/release/periferico.exe
+          name: Perifericos-windows
+          path: Perifericos.exe
+      - name: Publicar release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Periféricos v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: Perifericos.exe
