@@ -1,0 +1,20 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests del núcleo
+        run: cargo test -p periferico-core
+      - name: Compilar
+        run: cargo build --release -p periferico
+      - uses: actions/upload-artifact@v4
+        with:
+          name: periferico-windows
+          path: target/release/periferico.exe
