@@ -18,6 +18,18 @@ fn identifica_los_cascos() {
 }
 
 #[test]
+fn identifica_el_teclado_rk_m75() {
+    let k = identify(0x258A, 0x0150).unwrap();
+    assert_eq!(k.kind, DeviceKind::Keyboard);
+    assert_eq!(k.name, "Royal Kludge RK-M75");
+}
+
+#[test]
+fn el_raton_se_controla_por_la_interfaz_ff01() {
+    assert_eq!(identify(0x0B05, 0x1A72).unwrap().control_usage_page, Some(0xFF01));
+}
+
+#[test]
 fn ignora_lo_desconocido() {
     assert!(identify(0x1234, 0x5678).is_none());
 }
