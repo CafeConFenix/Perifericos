@@ -10,7 +10,10 @@ pub const FRAME_LEN: usize = 64;
 
 pub const GET_PROFILE: u16 = 0x0012;
 pub const GET_SETTINGS: u16 = 0x0412;
+pub const GET_BATTERY: u16 = 0x0712;
 pub const SET_SETTING: u16 = 0x3151;
+/// Guarda los ajustes en la memoria del ratón.
+pub const SAVE: u16 = 0x0350;
 
 const FIELD_ACTIVE_STAGE: u8 = 9;
 
@@ -98,6 +101,42 @@ impl<T: Transport> Gladius3<T> {
             return Err(AsusError::InvalidStage(stage));
         }
         self.set_setting(FIELD_ACTIVE_STAGE, stage as u16)
+    }
+
+    /// Porcentaje de batería: byte 4 de la respuesta a GET_BATTERY.
+    pub fn read_battery(&mut self) -> Result<u8, AsusError> {
+        let reply = self.query(GET_BATTERY)?;
+        match reply.get(4) {
+            Some(&p) if p <= 100 => Ok(p),
+            _ => Err(AsusError::BadResponse),
+        }
+    }
+
+    /// Etapa de DPI activa (0-3): byte 11 de la respuesta a GET_PROFILE, con base 1.
+    pub fn read_active_stage(&mut self) -> Result<u8, AsusError> {
+        let reply = self.query(GET_PROFILE)?;
+        match reply.get(11) {
+            Some(&b) if (1..=MAX_STAGES).contains(&b) => Ok(b - 1),
+            _ => Err(AsusError::BadResponse),
+        }
+    }
+
+    pub fn save(&mut self) -> Result<(), AsusError> {
+        self.ensure_verified()?;
+        self.transport.write(&build_frame(SAVE, &[]))?;
+        Ok(())
+    }
+
+    /// Envía una consulta y devuelve la respuesta si repite el código.
+    fn query(&mut self, code: u16) -> Result<Vec<u8>, AsusError> {
+        self.ensure_verified()?;
+        self.transport.write(&build_frame(code, &[]))?;
+        let reply = self.transport.read()?;
+        if reply.len() >= 2 && reply[..2] == code.to_le_bytes() {
+            Ok(reply)
+        } else {
+            Err(AsusError::BadResponse)
+        }
     }
 
     fn ensure_verified(&self) -> Result<(), AsusError> {

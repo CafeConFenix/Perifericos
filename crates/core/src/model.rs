@@ -29,7 +29,7 @@ pub fn features(kind: DeviceKind) -> Vec<(Feature, Status)> {
             (Dpi, Ready),
             (PollingRate, Pending),
             (Lighting, Pending),
-            (Battery, Pending),
+            (Battery, Ready),
             (Buttons, Pending),
         ],
         DeviceKind::Headset => vec![(Battery, Pending), (Sidetone, Pending), (Lighting, Pending)],

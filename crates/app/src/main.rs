@@ -3,6 +3,7 @@
 mod autostart;
 mod hid;
 mod theme;
+mod tray;
 
 use eframe::egui::{self, RichText};
 use hidapi::HidApi;
@@ -16,11 +17,25 @@ use std::time::{Duration, Instant};
 
 const SCAN_EVERY: Duration = Duration::from_secs(3);
 
+/// Icono de 64x64 en RGBA crudo (generado desde assets/icon.svg).
+pub const ICON_RGBA: &[u8] = include_bytes!("../assets/icon64.rgba");
+pub const ICON_SIZE: u32 = 64;
+
+/// En el release lo fija el workflow (APP_VERSION); en local, la versión del paquete.
+fn version() -> &'static str {
+    option_env!("APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Devices,
     HardwareTest,
     Settings,
+}
+
+enum MouseAction {
+    Apply(CString),
+    Refresh(CString),
 }
 
 struct App {
@@ -32,6 +47,11 @@ struct App {
     last_scan: Instant,
     message: Option<(bool, String)>,
     minimize_on_start: bool,
+    logo: egui::TextureHandle,
+    mouse_seen: bool,
+    mouse_battery: Option<u8>,
+    /// Debe seguir vivo mientras la app esté abierta o el icono desaparece.
+    tray: Option<tray_icon::TrayIcon>,
 }
 
 fn config_path() -> PathBuf {
@@ -44,9 +64,11 @@ fn main() -> eframe::Result {
     let cfg = std::fs::read_to_string(&cfg_path).map(|t| Config::from_text(&t)).unwrap_or_default();
     let minimized = cfg.start_minimized || std::env::args().any(|a| a == "--minimized");
 
+    let icon = egui::IconData { rgba: ICON_RGBA.to_vec(), width: ICON_SIZE, height: ICON_SIZE };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Periféricos")
+            .with_icon(icon)
             .with_inner_size([980.0, 640.0])
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
@@ -57,6 +79,11 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
+            let logo = cc.egui_ctx.load_texture(
+                "logo",
+                egui::ColorImage::from_rgba_unmultiplied([ICON_SIZE as usize; 2], ICON_RGBA),
+                egui::TextureOptions::LINEAR,
+            );
             let mut api = None;
             let scan = hid::scan(&mut api);
             Ok(Box::new(App {
@@ -68,6 +95,10 @@ fn main() -> eframe::Result {
                 last_scan: Instant::now(),
                 message: None,
                 minimize_on_start: minimized,
+                logo,
+                mouse_seen: false,
+                mouse_battery: None,
+                tray: tray::build(cc.egui_ctx.clone()),
             }))
         }),
     )
@@ -81,8 +112,51 @@ impl App {
         let _ = std::fs::write(&self.cfg_path, self.cfg.to_text());
     }
 
+    fn rescan(&mut self) {
+        self.scan = hid::scan(&mut self.api);
+        self.last_scan = Instant::now();
+    }
+
+    fn mouse_path(&self) -> Option<CString> {
+        self.scan.found.iter().find(|f| f.id.kind == DeviceKind::Mouse).map(|f| f.path.clone())
+    }
+
+    /// Lee el estado del ratón una vez al aparecer, y se olvida de él al desconectarse.
+    fn sync_mouse(&mut self) {
+        match self.mouse_path() {
+            Some(path) if !self.mouse_seen => {
+                self.mouse_seen = true;
+                self.read_mouse(&path);
+            }
+            None => {
+                self.mouse_seen = false;
+                self.mouse_battery = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn read_mouse(&mut self, path: &CString) {
+        let result = (|| -> Result<(Option<u8>, Option<u8>), String> {
+            let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+            let dev = api.open_path(path).map_err(|e| e.to_string())?;
+            let mut mouse = Gladius3::new(hid::HidTransport(dev));
+            mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
+            Ok((mouse.read_battery().ok(), mouse.read_active_stage().ok()))
+        })();
+        match result {
+            Ok((battery, stage)) => {
+                self.mouse_battery = battery;
+                if let Some(s) = stage {
+                    self.cfg.active_stage = s;
+                }
+            }
+            Err(e) => self.message = Some((false, format!("No se pudo leer el ratón: {e}"))),
+        }
+    }
+
     fn apply_mouse(&mut self, path: &CString) {
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> Result<bool, String> {
             let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
             let dev = api.open_path(path).map_err(|e| e.to_string())?;
             let mut mouse = Gladius3::new(hid::HidTransport(dev));
@@ -90,10 +164,12 @@ impl App {
             for (i, dpi) in self.cfg.dpi_stages.iter().enumerate() {
                 mouse.set_dpi_stage(i as u8, *dpi).map_err(|e| format!("{e:?}"))?;
             }
-            mouse.set_active_stage(self.cfg.active_stage).map_err(|e| format!("{e:?}"))
+            mouse.set_active_stage(self.cfg.active_stage).map_err(|e| format!("{e:?}"))?;
+            Ok(mouse.save().is_ok())
         })();
         self.message = Some(match result {
-            Ok(()) => (true, "DPI aplicados al ratón".to_string()),
+            Ok(true) => (true, "DPI aplicados y guardados en el ratón".to_string()),
+            Ok(false) => (true, "DPI aplicados, pero no se pudieron guardar en el ratón".to_string()),
             Err(e) => (false, e),
         });
         self.save();
@@ -101,8 +177,13 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.label(RichText::new("Periféricos").size(18.0).strong());
-        ui.label(RichText::new("BETA · v0.1.0").size(11.0).color(theme::MUTED));
+        ui.horizontal(|ui| {
+            ui.add(egui::Image::new((self.logo.id(), egui::vec2(36.0, 36.0))));
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Periféricos").size(17.0).strong());
+                ui.label(RichText::new(format!("BETA · v{}", version())).size(11.0).color(theme::MUTED));
+            });
+        });
         ui.add_space(14.0);
         for (page, label) in [
             (Page::Devices, "Dispositivos"),
@@ -138,7 +219,7 @@ impl App {
             ui.label(RichText::new(text).color(color));
         }
 
-        let mut to_apply: Option<CString> = None;
+        let mut action: Option<MouseAction> = None;
         for kind in [DeviceKind::Mouse, DeviceKind::Keyboard, DeviceKind::Headset] {
             let found = self.scan.found.iter().find(|f| f.id.kind == kind).map(|f| (f.id.name, f.path.clone()));
             theme::card().show(ui, |ui| {
@@ -146,7 +227,7 @@ impl App {
                 match (&found, kind) {
                     (Some((name, path)), DeviceKind::Mouse) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
-                        self.mouse_controls(ui, path, &mut to_apply);
+                        self.mouse_controls(ui, path, &mut action);
                     }
                     (Some((name, _)), _) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
@@ -154,7 +235,7 @@ impl App {
                     (None, _) => {
                         let (title, hint) = match kind {
                             DeviceKind::Mouse => ("Ratón no detectado", "Conecta el receptor o el cable del ROG Gladius III."),
-                            DeviceKind::Keyboard => ("Teclado no soportado todavía", "Del RK-M75 aún faltan sus IDs USB y su protocolo."),
+                            DeviceKind::Keyboard => ("Teclado no detectado", "Conecta el RK-M75."),
                             DeviceKind::Headset => ("Cascos no detectados", "Conecta el receptor de los Logitech G733."),
                         };
                         ui.label(RichText::new(title).size(18.0).strong());
@@ -163,7 +244,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 for (feature, status) in features(kind) {
-                    if kind == DeviceKind::Mouse && feature == Feature::Dpi && found.is_some() {
+                    if kind == DeviceKind::Mouse && found.is_some() && matches!(feature, Feature::Dpi | Feature::Battery) {
                         continue;
                     }
                     let (tag, color) = match status {
@@ -178,12 +259,27 @@ impl App {
             });
             ui.add_space(8.0);
         }
-        if let Some(path) = to_apply {
-            self.apply_mouse(&path);
+        match action {
+            Some(MouseAction::Apply(path)) => self.apply_mouse(&path),
+            Some(MouseAction::Refresh(path)) => {
+                self.message = None;
+                self.read_mouse(&path);
+            }
+            None => {}
         }
     }
 
-    fn mouse_controls(&mut self, ui: &mut egui::Ui, path: &CString, to_apply: &mut Option<CString>) {
+    fn mouse_controls(&mut self, ui: &mut egui::Ui, path: &CString, action: &mut Option<MouseAction>) {
+        ui.horizontal(|ui| {
+            let battery = match self.mouse_battery {
+                Some(p) => format!("Batería: {p} %"),
+                None => "Batería: sin datos".to_string(),
+            };
+            ui.label(RichText::new(battery).color(theme::MUTED));
+            if ui.small_button("Actualizar").clicked() {
+                *action = Some(MouseAction::Refresh(path.clone()));
+            }
+        });
         ui.label(RichText::new("Etapas de DPI").color(theme::MUTED));
         let mut changed = false;
         for i in 0..self.cfg.dpi_stages.len() {
@@ -204,15 +300,14 @@ impl App {
             .fill(theme::ACCENT)
             .min_size(egui::vec2(200.0, 36.0));
         if ui.add(apply).clicked() {
-            *to_apply = Some(path.clone());
+            *action = Some(MouseAction::Apply(path.clone()));
         }
     }
 
     fn hardware_page(&mut self, ui: &mut egui::Ui) {
         Self::page_title(ui, "Prueba de hardware", "Interfaces HID que ve Windows. Si algo no se detecta, aquí se ve por qué.");
         if ui.button("Volver a buscar").clicked() {
-            self.scan = hid::scan(&mut self.api);
-            self.last_scan = Instant::now();
+            self.rescan();
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("raw").striped(true).num_columns(5).show(ui, |ui| {
@@ -246,6 +341,13 @@ impl App {
                 self.save();
             }
             ui.label(RichText::new(self.cfg_path.display().to_string()).size(12.0).color(theme::MUTED));
+            ui.add_space(6.0);
+            if self.tray.is_some() {
+                ui.label(RichText::new("Al cerrar la ventana, la app sigue en la bandeja del sistema.").color(theme::MUTED));
+            }
+            if ui.button("Salir de Periféricos").clicked() {
+                std::process::exit(0);
+            }
         });
     }
 }
@@ -266,14 +368,25 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.minimize_on_start {
             self.minimize_on_start = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            // Con bandeja, arrancar oculta; sin ella, minimizada.
+            if self.tray.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
+
+        // Cerrar la ventana la manda a la bandeja; "Salir" cierra de verdad.
+        if self.tray.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
 
         // Reposo: sin eventos no se repinta; solo se busca cambios de conexión cada pocos segundos.
         if self.last_scan.elapsed() >= SCAN_EVERY {
-            self.scan = hid::scan(&mut self.api);
-            self.last_scan = Instant::now();
+            self.rescan();
         }
+        self.sync_mouse();
         ctx.request_repaint_after(SCAN_EVERY);
 
         egui::SidePanel::left("nav")

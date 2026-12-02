@@ -84,3 +84,73 @@ fn la_etapa_activa_usa_el_campo_9() {
     mouse.set_active_stage(2).unwrap();
     assert_eq!(&mouse.transport().written[1][..5], &[0x51, 0x31, 9, 2, 0]);
 }
+
+fn verified_mouse(extra: Vec<Vec<u8>>) -> Gladius3<MockTransport> {
+    let mut t = MockTransport::default();
+    t.responses.push_back(echo(GET_SETTINGS));
+    t.responses.extend(extra);
+    let mut mouse = Gladius3::new(t);
+    mouse.handshake().unwrap();
+    mouse
+}
+
+/// Trama real de ejemplo documentada por rog-mouse-control-center.
+fn battery_reply(percent: u8) -> Vec<u8> {
+    let mut r = vec![0u8; FRAME_LEN];
+    r[..9].copy_from_slice(&[0x12, 0x07, 0x00, 0x00, percent, 0x01, 0x0A, 0x28, 0x10]);
+    r
+}
+
+#[test]
+fn lee_la_bateria_del_byte_4() {
+    let mut mouse = verified_mouse(vec![battery_reply(0x62)]);
+    assert_eq!(mouse.read_battery(), Ok(98));
+    assert_eq!(&mouse.transport().written[1][..2], &[0x12, 0x07]);
+}
+
+#[test]
+fn una_bateria_por_encima_de_100_es_una_respuesta_invalida() {
+    let mut mouse = verified_mouse(vec![battery_reply(0xFF)]);
+    assert_eq!(mouse.read_battery(), Err(AsusError::BadResponse));
+}
+
+#[test]
+fn la_bateria_exige_que_la_respuesta_repita_el_codigo() {
+    let mut mouse = verified_mouse(vec![echo(GET_PROFILE)]);
+    assert_eq!(mouse.read_battery(), Err(AsusError::BadResponse));
+}
+
+#[test]
+fn leer_la_bateria_sin_saludo_no_toca_el_ratón() {
+    let mut mouse = Gladius3::new(MockTransport::default());
+    assert_eq!(mouse.read_battery(), Err(AsusError::NotVerified));
+    assert!(mouse.transport().written.is_empty());
+}
+
+fn profile_reply(stage_byte: u8) -> Vec<u8> {
+    let mut r = echo(GET_PROFILE);
+    r[11] = stage_byte;
+    r
+}
+
+#[test]
+fn la_etapa_activa_del_perfil_va_en_el_byte_11_con_base_1() {
+    let mut mouse = verified_mouse(vec![profile_reply(3)]);
+    assert_eq!(mouse.read_active_stage(), Ok(2));
+    assert_eq!(&mouse.transport().written[1][..2], &[0x12, 0x00]);
+}
+
+#[test]
+fn una_etapa_activa_fuera_de_rango_es_invalida() {
+    for byte in [0u8, 5, 6] {
+        let mut mouse = verified_mouse(vec![profile_reply(byte)]);
+        assert_eq!(mouse.read_active_stage(), Err(AsusError::BadResponse));
+    }
+}
+
+#[test]
+fn guardar_envia_el_comando_save() {
+    let mut mouse = verified_mouse(vec![]);
+    mouse.save().unwrap();
+    assert_eq!(&mouse.transport().written[1][..2], &[0x50, 0x03]);
+}

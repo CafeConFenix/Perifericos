@@ -58,3 +58,8 @@ fn los_cascos_declaran_bateria_sidetone_y_luces() {
         assert!(fs.contains(&f));
     }
 }
+
+#[test]
+fn la_bateria_del_raton_esta_lista() {
+    assert_eq!(status(DeviceKind::Mouse, Feature::Battery), Status::Ready);
+}
