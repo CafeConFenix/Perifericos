@@ -1,0 +1,7 @@
+[package]
+name = "periferico-core"
+version = "0.1.0"
+edition = "2021"
+description = "Lógica de dispositivos sin dependencias: protocolos, registro y configuración"
+
+[dependencies]

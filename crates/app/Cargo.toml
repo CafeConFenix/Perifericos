@@ -1,0 +1,11 @@
+[package]
+name = "periferico"
+version = "0.1.0"
+edition = "2021"
+description = "Control unificado de teclado, ratón y cascos"
+
+[dependencies]
+periferico-core = { path = "../core" }
+# Versiones sin comprobar contra el registro: se fijan en la primera compilación.
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+hidapi = { version = "2", default-features = false, features = ["windows-native"] }

@@ -1,0 +1,7 @@
+//! Núcleo sin dependencias: protocolos, registro de dispositivos y configuración.
+
+pub mod asus;
+pub mod config;
+pub mod model;
+pub mod registry;
+pub mod transport;

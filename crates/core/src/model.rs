@@ -1,0 +1,38 @@
+//! Qué se puede hacer con cada tipo de dispositivo y cuánto está implementado.
+
+use crate::registry::DeviceKind;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    Dpi,
+    PollingRate,
+    Lighting,
+    Battery,
+    Buttons,
+    Sidetone,
+    Remap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Implementado (aún sin verificar con el dispositivo real).
+    Ready,
+    /// Declarado, falta implementarlo.
+    Pending,
+}
+
+pub fn features(kind: DeviceKind) -> Vec<(Feature, Status)> {
+    use Feature::*;
+    use Status::*;
+    match kind {
+        DeviceKind::Mouse => vec![
+            (Dpi, Ready),
+            (PollingRate, Pending),
+            (Lighting, Pending),
+            (Battery, Pending),
+            (Buttons, Pending),
+        ],
+        DeviceKind::Headset => vec![(Battery, Pending), (Sidetone, Pending), (Lighting, Pending)],
+        DeviceKind::Keyboard => vec![(Lighting, Pending), (Remap, Pending)],
+    }
+}
