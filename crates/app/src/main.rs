@@ -31,6 +31,7 @@ struct App {
     scan: hid::Scan,
     last_scan: Instant,
     message: Option<(bool, String)>,
+    minimize_on_start: bool,
 }
 
 fn config_path() -> PathBuf {
@@ -47,8 +48,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Periféricos")
             .with_inner_size([980.0, 640.0])
-            .with_min_inner_size([760.0, 480.0])
-            .with_minimized(minimized),
+            .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
     };
 
@@ -67,6 +67,7 @@ fn main() -> eframe::Result {
                 scan,
                 last_scan: Instant::now(),
                 message: None,
+                minimize_on_start: minimized,
             }))
         }),
     )
@@ -263,6 +264,11 @@ fn feature_name(f: Feature) -> &'static str {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.minimize_on_start {
+            self.minimize_on_start = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+
         // Reposo: sin eventos no se repinta; solo se busca cambios de conexión cada pocos segundos.
         if self.last_scan.elapsed() >= SCAN_EVERY {
             self.scan = hid::scan(&mut self.api);
