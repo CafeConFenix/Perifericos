@@ -217,12 +217,20 @@ impl<T: Transport> Gladius3<T> {
 
     /// Envía una consulta y devuelve la respuesta si repite el código.
     fn query(&mut self, code: u16, params: &[u8]) -> Result<Vec<u8>, AsusError> {
-        let reply = self.raw_query(code, params)?;
-        if reply.len() >= 2 && reply[..2] == code.to_le_bytes() {
-            Ok(reply)
-        } else {
-            Err(AsusError::BadResponse)
+        self.ensure_verified()?;
+        self.transport.write(&build_frame(code, params))?;
+        // Una escritura previa puede haber dejado confirmaciones sueltas: se descartan.
+        for attempt in 0..4 {
+            let reply = match self.transport.read() {
+                Ok(r) => r,
+                Err(e) if attempt == 0 => return Err(e.into()),
+                Err(_) => return Err(AsusError::BadResponse),
+            };
+            if reply.len() >= 2 && reply[..2] == code.to_le_bytes() {
+                return Ok(reply);
+            }
         }
+        Err(AsusError::BadResponse)
     }
 
     fn ensure_verified(&self) -> Result<(), AsusError> {

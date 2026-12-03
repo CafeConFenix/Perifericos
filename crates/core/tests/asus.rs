@@ -302,3 +302,10 @@ fn escribir_el_sondeo_sin_saludo_no_toca_el_raton() {
     assert_eq!(mouse.set_polling_hz(500), Err(AsusError::NotVerified));
     assert!(mouse.transport().written.is_empty());
 }
+
+#[test]
+fn una_confirmacion_pendiente_de_una_escritura_no_estropea_la_lectura_siguiente() {
+    // Tras escribir, el ratón puede dejar una respuesta suelta (con el código de la escritura).
+    let mut mouse = verified_mouse(vec![echo(SET_SETTING), real_settings_misc()]);
+    assert_eq!(mouse.read_polling_hz(), Ok(1000));
+}
