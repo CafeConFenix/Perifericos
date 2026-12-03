@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod autostart;
+mod diag;
 mod hid;
 mod theme;
 mod tray;
@@ -9,6 +10,7 @@ use eframe::egui::{self, RichText};
 use hidapi::HidApi;
 use periferico_core::asus::{Gladius3, DPI_MAX, DPI_MIN, DPI_STEP};
 use periferico_core::config::Config;
+use periferico_core::hidpp::{voltage_to_percent, G733};
 use periferico_core::model::{features, Feature, Status};
 use periferico_core::registry::DeviceKind;
 use std::ffi::CString;
@@ -38,6 +40,11 @@ enum MouseAction {
     Refresh(CString),
 }
 
+enum HeadsetAction {
+    ApplySidetone(CString),
+    Refresh(CString),
+}
+
 struct App {
     cfg: Config,
     cfg_path: PathBuf,
@@ -50,6 +57,12 @@ struct App {
     logo: egui::TextureHandle,
     mouse_seen: bool,
     mouse_battery: Option<u8>,
+    headset_seen: bool,
+    /// (milivoltios, cargando)
+    headset_battery: Option<(u16, bool)>,
+    sidetone: u8,
+    /// Texto del último volcado de diagnóstico.
+    dump: String,
     /// Debe seguir vivo mientras la app esté abierta o el icono desaparece.
     tray: Option<tray_icon::TrayIcon>,
 }
@@ -98,6 +111,10 @@ fn main() -> eframe::Result {
                 logo,
                 mouse_seen: false,
                 mouse_battery: None,
+                headset_seen: false,
+                headset_battery: None,
+                sidetone: 0,
+                dump: String::new(),
                 tray: tray::build(cc.egui_ctx.clone()),
             }))
         }),
@@ -136,11 +153,64 @@ impl App {
         }
     }
 
+    fn headset_path(&self) -> Option<CString> {
+        self.scan.found.iter().find(|f| f.id.kind == DeviceKind::Headset).map(|f| f.path.clone())
+    }
+
+    /// Igual que con el ratón: se lee una vez al aparecer y se olvida al desconectarse.
+    fn sync_headset(&mut self) {
+        match self.headset_path() {
+            Some(path) if !self.headset_seen => {
+                self.headset_seen = true;
+                self.read_headset(&path);
+            }
+            None => {
+                self.headset_seen = false;
+                self.headset_battery = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn open_headset(&self, path: &CString) -> Result<G733<hid::HidTransport>, String> {
+        let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+        let dev = api.open_path(path).map_err(|e| e.to_string())?;
+        Ok(G733::new(hid::HidTransport::numbered(dev)))
+    }
+
+    fn read_headset(&mut self, path: &CString) {
+        let result = self.open_headset(path).map(|mut g| {
+            let battery = g.battery().ok().map(|b| (b.millivolts, b.charging));
+            (battery, g.sidetone().ok())
+        });
+        match result {
+            Ok((battery, sidetone)) => {
+                self.headset_battery = battery;
+                if let Some(s) = sidetone {
+                    self.sidetone = s;
+                }
+                if battery.is_none() && sidetone.is_none() {
+                    self.message = Some((false, "Los cascos no respondieron a la batería ni al sidetone. Usa el volcado de la pestaña Prueba de hardware.".to_string()));
+                }
+            }
+            Err(e) => self.message = Some((false, format!("No se pudo leer los cascos: {e}"))),
+        }
+    }
+
+    fn apply_sidetone(&mut self, path: &CString) {
+        let level = self.sidetone;
+        let result = self.open_headset(path).and_then(|mut g| g.set_sidetone(level).map_err(|e| format!("{e:?}")));
+        self.message = Some(match result {
+            Ok(()) => (true, format!("Sidetone ajustado a {level}")),
+            Err(e) => (false, format!("No se pudo ajustar el sidetone: {e}")),
+        });
+    }
+
     fn read_mouse(&mut self, path: &CString) {
         let result = (|| -> Result<(Option<u8>, Option<u8>), String> {
             let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
             let dev = api.open_path(path).map_err(|e| e.to_string())?;
-            let mut mouse = Gladius3::new(hid::HidTransport(dev));
+            let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
             mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
             Ok((mouse.read_battery().ok(), mouse.read_active_stage().ok()))
         })();
@@ -159,7 +229,7 @@ impl App {
         let result = (|| -> Result<bool, String> {
             let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
             let dev = api.open_path(path).map_err(|e| e.to_string())?;
-            let mut mouse = Gladius3::new(hid::HidTransport(dev));
+            let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
             mouse.handshake().map_err(|e| format!("El ratón no respondió como se esperaba ({e:?})"))?;
             for (i, dpi) in self.cfg.dpi_stages.iter().enumerate() {
                 mouse.set_dpi_stage(i as u8, *dpi).map_err(|e| format!("{e:?}"))?;
@@ -220,6 +290,7 @@ impl App {
         }
 
         let mut action: Option<MouseAction> = None;
+        let mut headset_action: Option<HeadsetAction> = None;
         for kind in [DeviceKind::Mouse, DeviceKind::Keyboard, DeviceKind::Headset] {
             let found = self.scan.found.iter().find(|f| f.id.kind == kind).map(|f| (f.id.name, f.path.clone()));
             theme::card().show(ui, |ui| {
@@ -228,6 +299,10 @@ impl App {
                     (Some((name, path)), DeviceKind::Mouse) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
                         self.mouse_controls(ui, path, &mut action);
+                    }
+                    (Some((name, path)), DeviceKind::Headset) => {
+                        ui.label(RichText::new(*name).size(18.0).strong());
+                        self.headset_controls(ui, path, &mut headset_action);
                     }
                     (Some((name, _)), _) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
@@ -244,11 +319,17 @@ impl App {
                 }
                 ui.add_space(4.0);
                 for (feature, status) in features(kind) {
-                    if kind == DeviceKind::Mouse && found.is_some() && matches!(feature, Feature::Dpi | Feature::Battery) {
+                    let shown_above = match kind {
+                        DeviceKind::Mouse => matches!(feature, Feature::Dpi | Feature::Battery),
+                        DeviceKind::Headset => matches!(feature, Feature::Battery | Feature::Sidetone),
+                        DeviceKind::Keyboard => false,
+                    };
+                    if found.is_some() && shown_above {
                         continue;
                     }
                     let (tag, color) = match status {
                         Status::Ready => ("listo", theme::ACCENT),
+                        Status::Experimental => ("experimental", theme::WARN),
                         Status::Pending => ("pendiente", theme::MUTED),
                     };
                     ui.horizontal(|ui| {
@@ -267,6 +348,38 @@ impl App {
             }
             None => {}
         }
+        match headset_action {
+            Some(HeadsetAction::ApplySidetone(path)) => self.apply_sidetone(&path),
+            Some(HeadsetAction::Refresh(path)) => {
+                self.message = None;
+                self.read_headset(&path);
+            }
+            None => {}
+        }
+    }
+
+    fn headset_controls(&mut self, ui: &mut egui::Ui, path: &CString, action: &mut Option<HeadsetAction>) {
+        ui.horizontal(|ui| {
+            let battery = match self.headset_battery {
+                Some((mv, charging)) => {
+                    let suffix = if charging { ", cargando" } else { "" };
+                    format!("Batería: ~{} % ({mv} mV{suffix})", voltage_to_percent(mv))
+                }
+                None => "Batería: sin datos".to_string(),
+            };
+            ui.label(RichText::new(battery).color(theme::MUTED));
+            if ui.small_button("Actualizar").clicked() {
+                *action = Some(HeadsetAction::Refresh(path.clone()));
+            }
+        });
+        ui.label(RichText::new("Sidetone (oírte en los cascos)").color(theme::MUTED));
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut self.sidetone, 0..=100));
+            if ui.button("Aplicar").clicked() {
+                *action = Some(HeadsetAction::ApplySidetone(path.clone()));
+            }
+        });
+        ui.label(RichText::new("Experimental: basado en el estándar HID++, sin probar con unos G733 reales.").size(12.0).color(theme::WARN));
     }
 
     fn mouse_controls(&mut self, ui: &mut egui::Ui, path: &CString, action: &mut Option<MouseAction>) {
@@ -306,8 +419,40 @@ impl App {
 
     fn hardware_page(&mut self, ui: &mut egui::Ui) {
         Self::page_title(ui, "Prueba de hardware", "Interfaces HID que ve Windows. Si algo no se detecta, aquí se ve por qué.");
-        if ui.button("Volver a buscar").clicked() {
-            self.rescan();
+        ui.horizontal(|ui| {
+            if ui.button("Volver a buscar").clicked() {
+                self.rescan();
+            }
+            if ui.button("Volcar ratón").clicked() {
+                self.dump = match (&self.api, self.mouse_path()) {
+                    (Some(api), Some(path)) => diag::mouse(api, &path),
+                    _ => "No se detecta el ratón.".to_string(),
+                };
+            }
+            if ui.button("Volcar cascos").clicked() {
+                self.dump = match (&self.api, self.headset_path()) {
+                    (Some(api), Some(path)) => diag::headset(api, &path),
+                    _ => "No se detectan los cascos.".to_string(),
+                };
+            }
+            if ui.button("Volcar teclado").clicked() {
+                self.dump = match &self.api {
+                    Some(api) => diag::keyboard(api, &self.scan.raw),
+                    None => "No se puede acceder a los dispositivos HID.".to_string(),
+                };
+            }
+        });
+        if !self.dump.is_empty() {
+            ui.label(RichText::new("Volcado (solo lectura). Cópialo y pégalo en el chat.").color(theme::MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut self.dump.as_str())
+                    .font(egui::TextStyle::Monospace)
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            if ui.button("Copiar volcado").clicked() {
+                ui.ctx().copy_text(self.dump.clone());
+            }
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("raw").striped(true).num_columns(5).show(ui, |ui| {
@@ -387,6 +532,7 @@ impl eframe::App for App {
             self.rescan();
         }
         self.sync_mouse();
+        self.sync_headset();
         ctx.request_repaint_after(SCAN_EVERY);
 
         egui::SidePanel::left("nav")

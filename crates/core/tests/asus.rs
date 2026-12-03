@@ -154,3 +154,16 @@ fn guardar_envia_el_comando_save() {
     mouse.save().unwrap();
     assert_eq!(&mouse.transport().written[1][..2], &[0x50, 0x03]);
 }
+
+#[test]
+fn la_consulta_en_bruto_devuelve_la_respuesta_tal_cual() {
+    let mut mouse = verified_mouse(vec![vec![0xFF, 0xAA, 1, 2, 3]]);
+    assert_eq!(mouse.raw_query(GET_LED, &[1]), Ok(vec![0xFF, 0xAA, 1, 2, 3]));
+    assert_eq!(&mouse.transport().written[1][..3], &[0x12, 0x03, 1]);
+}
+
+#[test]
+fn la_consulta_en_bruto_tambien_exige_el_saludo() {
+    let mut mouse = Gladius3::new(MockTransport::default());
+    assert_eq!(mouse.raw_query(GET_LED, &[]), Err(AsusError::NotVerified));
+}

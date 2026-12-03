@@ -17,6 +17,9 @@ pub enum Feature {
 pub enum Status {
     /// Implementado (aún sin verificar con el dispositivo real).
     Ready,
+    /// Implementado según el estándar o documentación de terceros, sin verificar
+    /// con el dispositivo real.
+    Experimental,
     /// Declarado, falta implementarlo.
     Pending,
 }
@@ -32,7 +35,7 @@ pub fn features(kind: DeviceKind) -> Vec<(Feature, Status)> {
             (Battery, Ready),
             (Buttons, Pending),
         ],
-        DeviceKind::Headset => vec![(Battery, Pending), (Sidetone, Pending), (Lighting, Pending)],
+        DeviceKind::Headset => vec![(Battery, Experimental), (Sidetone, Experimental), (Lighting, Pending)],
         DeviceKind::Keyboard => vec![(Lighting, Pending), (Remap, Pending)],
     }
 }

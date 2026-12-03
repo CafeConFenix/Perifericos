@@ -8,18 +8,22 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 
 ## Estructura
 
-- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 30 tests.
+- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 48 tests.
 - `crates/app`: interfaz (egui, estilo oscuro con barra lateral y acento verde), bandeja, transporte HID (hidapi) y logo (`assets/icon.svg`).
 
 ## Estado
 
 | Dispositivo | Hecho | Falta |
 | --- | --- | --- |
-| Gladius III Wireless | Detección, DPI por etapas, etapa activa, guardar en el ratón, lectura de batería y etapa activa | Polling rate, iluminación y botones: sus comandos están documentados pero no el formato de los datos |
-| Logitech G733 (`046D:0AB5`) | Detección | Batería, sidetone y luces: no hay documentación abierta; hay que capturar el tráfico de G HUB |
-| RK-M75 (`258A:0150`) | Detección | Protocolo completo: capturar el tráfico del programa oficial con Wireshark + USBPcap |
+| Gladius III Wireless | Detección, DPI por etapas, etapa activa, guardar en el ratón, batería | Polling rate, iluminación y botones: se conocen los comandos de lectura, falta el formato de los datos |
+| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje y sidetone (HID++ 2.0, **experimental**) | Luces: sin documentación pública |
+| RK-M75 (`258A:0150`) | Detección | Protocolo completo: sin documentación pública |
 
-Sin verificar con el hardware: guardar en el ratón, batería y lectura de la etapa activa. La bandeja y cerrar a bandeja tampoco se han probado.
+Sin verificar con el hardware: guardar en el ratón, batería del ratón, y todo lo de los cascos. La bandeja tampoco se ha probado.
+
+## Cómo descubrir lo que falta (sin Wireshark)
+
+En la pestaña **Prueba de hardware** hay tres botones de solo lectura: *Volcar ratón*, *Volcar cascos* y *Volcar teclado*. Muestran lo que responde cada dispositivo (y, en el teclado, qué informes acepta). Se copian con *Copiar volcado* y se usan para descifrar el formato de cada función.
 
 ## Fuentes de los protocolos
 

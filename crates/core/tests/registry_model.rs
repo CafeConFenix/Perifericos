@@ -63,3 +63,15 @@ fn los_cascos_declaran_bateria_sidetone_y_luces() {
 fn la_bateria_del_raton_esta_lista() {
     assert_eq!(status(DeviceKind::Mouse, Feature::Battery), Status::Ready);
 }
+
+#[test]
+fn los_cascos_se_controlan_por_la_pagina_ff43() {
+    assert_eq!(identify(0x046D, 0x0AB5).unwrap().control_usage_page, Some(0xFF43));
+}
+
+#[test]
+fn bateria_y_sidetone_de_los_cascos_son_experimentales() {
+    assert_eq!(status(DeviceKind::Headset, Feature::Battery), Status::Experimental);
+    assert_eq!(status(DeviceKind::Headset, Feature::Sidetone), Status::Experimental);
+    assert_eq!(status(DeviceKind::Headset, Feature::Lighting), Status::Pending);
+}

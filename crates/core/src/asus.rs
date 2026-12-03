@@ -10,6 +10,9 @@ pub const FRAME_LEN: usize = 64;
 
 pub const GET_PROFILE: u16 = 0x0012;
 pub const GET_SETTINGS: u16 = 0x0412;
+pub const GET_LED: u16 = 0x0312;
+pub const GET_BUTTONS: u16 = 0x0512;
+pub const GET_LIFT_OFF: u16 = 0x0612;
 pub const GET_BATTERY: u16 = 0x0712;
 pub const SET_SETTING: u16 = 0x3151;
 /// Guarda los ajustes en la memoria del ratón.
@@ -127,11 +130,17 @@ impl<T: Transport> Gladius3<T> {
         Ok(())
     }
 
+    /// Consulta de diagnóstico: devuelve la respuesta tal cual, sin comprobar nada.
+    /// Solo debe usarse con códigos de lectura (`GET_*`).
+    pub fn raw_query(&mut self, code: u16, params: &[u8]) -> Result<Vec<u8>, AsusError> {
+        self.ensure_verified()?;
+        self.transport.write(&build_frame(code, params))?;
+        Ok(self.transport.read()?)
+    }
+
     /// Envía una consulta y devuelve la respuesta si repite el código.
     fn query(&mut self, code: u16) -> Result<Vec<u8>, AsusError> {
-        self.ensure_verified()?;
-        self.transport.write(&build_frame(code, &[]))?;
-        let reply = self.transport.read()?;
+        let reply = self.raw_query(code, &[])?;
         if reply.len() >= 2 && reply[..2] == code.to_le_bytes() {
             Ok(reply)
         } else {

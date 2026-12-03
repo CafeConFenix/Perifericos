@@ -41,7 +41,7 @@ pub fn identify(vid: u16, pid: u16) -> Option<DeviceId> {
         return Some(DeviceId {
             kind: DeviceKind::Headset,
             name: "Logitech G733",
-            control_usage_page: None,
+            control_usage_page: Some(0xFF43),
         });
     }
     if vid == SINOWEALTH_VID && pid == RK_M75_PID {

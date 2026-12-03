@@ -5,20 +5,41 @@ use periferico_core::registry::{identify, DeviceId};
 use periferico_core::transport::{Transport, TransportError};
 use std::ffi::CString;
 
-pub struct HidTransport(pub HidDevice);
+pub struct HidTransport {
+    dev: HidDevice,
+    /// Informes numerados (HID++): el primer byte de los datos ya es el ID del informe.
+    numbered: bool,
+}
+
+impl HidTransport {
+    /// Para el ratón ASUS: informes sin numerar.
+    pub fn unnumbered(dev: HidDevice) -> Self {
+        Self { dev, numbered: false }
+    }
+
+    /// Para los cascos Logitech (HID++): la trama ya empieza por el ID 0x11.
+    pub fn numbered(dev: HidDevice) -> Self {
+        Self { dev, numbered: true }
+    }
+}
 
 impl Transport for HidTransport {
     fn write(&mut self, data: &[u8]) -> Result<(), TransportError> {
-        // En Windows, hidapi exige el ID de informe delante (0 = sin numerar).
-        let mut buf = Vec::with_capacity(data.len() + 1);
-        buf.push(0u8);
-        buf.extend_from_slice(data);
-        self.0.write(&buf).map(|_| ()).map_err(|e| TransportError::Io(e.to_string()))
+        let result = if self.numbered {
+            self.dev.write(data)
+        } else {
+            // En Windows, hidapi exige el ID de informe delante (0 = sin numerar).
+            let mut buf = Vec::with_capacity(data.len() + 1);
+            buf.push(0u8);
+            buf.extend_from_slice(data);
+            self.dev.write(&buf)
+        };
+        result.map(|_| ()).map_err(|e| TransportError::Io(e.to_string()))
     }
 
     fn read(&mut self) -> Result<Vec<u8>, TransportError> {
         let mut buf = [0u8; 64];
-        match self.0.read_timeout(&mut buf, 500) {
+        match self.dev.read_timeout(&mut buf, 500) {
             Ok(0) => Err(TransportError::NoResponse),
             Ok(n) => Ok(buf[..n].to_vec()),
             Err(e) => Err(TransportError::Io(e.to_string())),
@@ -35,6 +56,7 @@ pub struct RawIface {
     pub interface: i32,
     pub name: String,
     pub recognized: bool,
+    pub path: CString,
 }
 
 /// Un dispositivo reconocido y la ruta de la interfaz con la que hablarle.
@@ -67,6 +89,7 @@ pub fn scan(api: &mut Option<HidApi>) -> Scan {
             interface: info.interface_number(),
             name: info.product_string().unwrap_or("").to_string(),
             recognized: id.is_some(),
+            path: info.path().to_owned(),
         });
 
         let Some(id) = id else { continue };

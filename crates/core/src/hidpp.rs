@@ -1,0 +1,161 @@
+//! Logitech G733 sobre HID++ 2.0 (informes largos de 20 bytes, página de uso 0xFF43).
+//!
+//! La trama de batería coincide con la captura publicada en HeadsetControl
+//! (`11 FF 08 0A`). Todo lo demás (identificadores de función, formato de la
+//! respuesta de voltaje y del sidetone) sale del estándar HID++ y NO está
+//! verificado con unos G733 reales: por eso se marca como experimental.
+
+use crate::transport::{Transport, TransportError};
+use std::collections::HashMap;
+
+pub const REPORT_LONG: u8 = 0x11;
+pub const FRAME_LEN: usize = 20;
+const DEVICE_INDEX: u8 = 0xFF;
+/// Identificador de software: el dispositivo lo repite en su respuesta.
+const SW_ID: u8 = 0x0A;
+const MAX_READS: usize = 8;
+
+pub const FEATURE_ROOT: u16 = 0x0000;
+pub const FEATURE_SET: u16 = 0x0001;
+pub const BATTERY_VOLTAGE: u16 = 0x1001;
+pub const SIDETONE: u16 = 0x8300;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HidppError {
+    Transport(TransportError),
+    /// El dispositivo respondió con un informe de error (código incluido).
+    Device(u8),
+    /// El dispositivo no ofrece esa función.
+    NotSupported(u16),
+    InvalidLevel(u8),
+    BadResponse,
+}
+
+impl From<TransportError> for HidppError {
+    fn from(e: TransportError) -> Self {
+        HidppError::Transport(e)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    pub millivolts: u16,
+    pub charging: bool,
+}
+
+pub fn request(feature_index: u8, function: u8, params: &[u8]) -> Vec<u8> {
+    let mut f = vec![0u8; FRAME_LEN];
+    f[0] = REPORT_LONG;
+    f[1] = DEVICE_INDEX;
+    f[2] = feature_index;
+    f[3] = (function << 4) | SW_ID;
+    let n = params.len().min(FRAME_LEN - 4);
+    f[4..4 + n].copy_from_slice(&params[..n]);
+    f
+}
+
+/// Porcentaje aproximado a partir del voltaje de la batería de iones de litio.
+/// Los extremos (3647 mV vacía, 4120 mV llena) salen de lo medido por usuarios
+/// contra G HUB; los puntos intermedios son una curva típica, no una medida.
+pub fn voltage_to_percent(millivolts: u16) -> u8 {
+    const CURVE: [(u16, u8); 6] = [(3647, 0), (3750, 15), (3850, 35), (3950, 55), (4050, 80), (4120, 100)];
+    if millivolts <= CURVE[0].0 {
+        return 0;
+    }
+    for pair in CURVE.windows(2) {
+        let ((v0, p0), (v1, p1)) = (pair[0], pair[1]);
+        if millivolts <= v1 {
+            let span = (v1 - v0) as u32;
+            let done = (millivolts - v0) as u32;
+            return (p0 as u32 + (p1 - p0) as u32 * done / span) as u8;
+        }
+    }
+    100
+}
+
+pub struct G733<T: Transport> {
+    transport: T,
+    /// Índice de cada función en ESTE dispositivo (cambia de un modelo a otro).
+    indices: HashMap<u16, u8>,
+}
+
+impl<T: Transport> G733<T> {
+    pub fn new(transport: T) -> Self {
+        Self { transport, indices: HashMap::new() }
+    }
+
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    fn call(&mut self, index: u8, function: u8, params: &[u8]) -> Result<Vec<u8>, HidppError> {
+        let tag = (function << 4) | SW_ID;
+        self.transport.write(&request(index, function, params))?;
+        for _ in 0..MAX_READS {
+            let r = self.transport.read()?;
+            if r.len() < 5 || r[0] != REPORT_LONG {
+                continue;
+            }
+            if r[2] == index && r[3] == tag {
+                return Ok(r);
+            }
+            if r[2] == 0xFF && r[3] == index && r[4] == tag {
+                return Err(HidppError::Device(r.get(5).copied().unwrap_or(0)));
+            }
+        }
+        Err(HidppError::BadResponse)
+    }
+
+    /// Pregunta a la función raíz en qué índice está `feature_id` (None si no existe).
+    pub fn feature_index(&mut self, feature_id: u16) -> Result<Option<u8>, HidppError> {
+        let r = self.call(0x00, 0, &feature_id.to_be_bytes())?;
+        Ok(match r[4] {
+            0 => None,
+            i => Some(i),
+        })
+    }
+
+    fn require(&mut self, feature_id: u16) -> Result<u8, HidppError> {
+        if let Some(&i) = self.indices.get(&feature_id) {
+            return Ok(i);
+        }
+        let i = self.feature_index(feature_id)?.ok_or(HidppError::NotSupported(feature_id))?;
+        self.indices.insert(feature_id, i);
+        Ok(i)
+    }
+
+    pub fn battery(&mut self) -> Result<Battery, HidppError> {
+        let i = self.require(BATTERY_VOLTAGE)?;
+        let r = self.call(i, 0, &[])?;
+        if r.len() < 7 {
+            return Err(HidppError::BadResponse);
+        }
+        Ok(Battery { millivolts: u16::from_be_bytes([r[4], r[5]]), charging: r[6] & 0x80 != 0 })
+    }
+
+    pub fn sidetone(&mut self) -> Result<u8, HidppError> {
+        let i = self.require(SIDETONE)?;
+        Ok(self.call(i, 0, &[])?[4])
+    }
+
+    pub fn set_sidetone(&mut self, level: u8) -> Result<(), HidppError> {
+        if level > 100 {
+            return Err(HidppError::InvalidLevel(level));
+        }
+        let i = self.require(SIDETONE)?;
+        self.call(i, 1, &[level])?;
+        Ok(())
+    }
+
+    /// Todas las funciones que ofrece el dispositivo, como (índice, identificador).
+    pub fn list_features(&mut self) -> Result<Vec<(u8, u16)>, HidppError> {
+        let set = self.require(FEATURE_SET)?;
+        let count = self.call(set, 0, &[])?[4];
+        let mut out = vec![(0, FEATURE_ROOT)];
+        for i in 1..=count {
+            let r = self.call(set, 1, &[i])?;
+            out.push((i, u16::from_be_bytes([r[4], r[5]])));
+        }
+        Ok(out)
+    }
+}
