@@ -309,3 +309,54 @@ fn una_confirmacion_pendiente_de_una_escritura_no_estropea_la_lectura_siguiente(
     let mut mouse = verified_mouse(vec![echo(SET_SETTING), real_settings_misc()]);
     assert_eq!(mouse.read_polling_hz(), Ok(1000));
 }
+
+// --- Luces y botones del ratón ---
+
+fn real_buttons() -> Vec<u8> {
+    padded(&[
+        0x12, 0x05, 0x00, 0x00, 0xF0, 0x01, 0xF1, 0x01, 0xF2, 0x01, 0xE4, 0x01, 0xE5, 0x01, 0xE6, 0x01,
+        0xE8, 0x01, 0xE9, 0x01,
+    ])
+}
+
+#[test]
+fn lee_los_ocho_botones_del_volcado_real() {
+    let mut mouse = verified_mouse(vec![real_buttons()]);
+    let b = mouse.read_buttons().unwrap();
+    assert_eq!(b.len(), 8);
+    assert_eq!(b[0], ButtonBinding { code: 0xF0, kind: 0x01 });
+    assert_eq!(b[7], ButtonBinding { code: 0xE9, kind: 0x01 });
+    assert_eq!(&mouse.transport().written[1][..2], &[0x12, 0x05]);
+}
+
+#[test]
+fn los_tres_clics_principales_tienen_nombre_y_el_resto_se_muestra_con_su_codigo() {
+    assert_eq!(button_name(0xF0), "Clic izquierdo");
+    assert_eq!(button_name(0xF1), "Clic derecho");
+    assert_eq!(button_name(0xF2), "Clic de la rueda");
+    assert_eq!(button_name(0xE4), "Función 0xE4");
+}
+
+#[test]
+fn la_luz_se_escribe_con_zona_modo_nivel_y_color() {
+    let mut mouse = verified_mouse(vec![]);
+    let l = Lighting { mode: 0, level: 0x32, r: 1, g: 2, b: 3 };
+    mouse.set_lighting(2, l).unwrap();
+    assert_eq!(&mouse.transport().written[1][..9], &[0x51, 0x28, 2, 0, 0, 0x32, 1, 2, 3]);
+}
+
+#[test]
+fn una_zona_de_luz_inexistente_no_se_escribe() {
+    let mut mouse = verified_mouse(vec![]);
+    let l = Lighting { mode: 0, level: 0x32, r: 0, g: 0, b: 0 };
+    assert_eq!(mouse.set_lighting(3, l), Err(AsusError::InvalidZone(3)));
+    assert_eq!(mouse.transport().written.len(), 1);
+}
+
+#[test]
+fn escribir_la_luz_sin_saludo_no_toca_el_raton() {
+    let mut mouse = Gladius3::new(MockTransport::default());
+    let l = Lighting { mode: 0, level: 0x32, r: 0, g: 0, b: 0 };
+    assert_eq!(mouse.set_lighting(0, l), Err(AsusError::NotVerified));
+    assert!(mouse.transport().written.is_empty());
+}

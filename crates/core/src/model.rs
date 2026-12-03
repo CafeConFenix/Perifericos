@@ -35,7 +35,7 @@ pub fn features(kind: DeviceKind) -> Vec<(Feature, Status)> {
             (Battery, Ready),
             (Buttons, Pending),
         ],
-        DeviceKind::Headset => vec![(Battery, Experimental), (Sidetone, Experimental), (Lighting, Experimental)],
+        DeviceKind::Headset => vec![(Battery, Experimental), (Sidetone, Experimental), (Lighting, Ready)],
         DeviceKind::Keyboard => vec![(Lighting, Pending), (Remap, Pending)],
     }
 }

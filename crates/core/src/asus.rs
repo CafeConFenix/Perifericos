@@ -15,6 +15,8 @@ pub const GET_BUTTONS: u16 = 0x0512;
 pub const GET_LIFT_OFF: u16 = 0x0612;
 pub const GET_BATTERY: u16 = 0x0712;
 pub const SET_SETTING: u16 = 0x3151;
+/// Escritura de luz (libratbag: 0x2851). Sin verificar con el ratón real.
+pub const SET_LED: u16 = 0x2851;
 /// Guarda los ajustes en la memoria del ratón.
 pub const SAVE: u16 = 0x0350;
 
@@ -40,6 +42,24 @@ pub struct Lighting {
     pub r: u8,
     pub g: u8,
     pub b: u8,
+}
+
+/// Un botón del ratón según GET_BUTTONS: código de la función asignada y tipo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ButtonBinding {
+    pub code: u8,
+    pub kind: u8,
+}
+
+/// Nombre de una función de botón. Solo los tres clics principales están confirmados
+/// por nombre; del resto solo se conoce el código.
+pub fn button_name(code: u8) -> String {
+    match code {
+        0xF0 => "Clic izquierdo".to_string(),
+        0xF1 => "Clic derecho".to_string(),
+        0xF2 => "Clic de la rueda".to_string(),
+        other => format!("Función {other:#04X}"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +219,28 @@ impl<T: Transport> Gladius3<T> {
             Some(&[mode, level, r, g, b]) => Ok(Lighting { mode, level, r, g, b }),
             _ => Err(AsusError::BadResponse),
         }
+    }
+
+    /// Escribe una zona de luz (modo, nivel y color). Después hay que leerla para comprobar
+    /// que el ratón hizo caso y guardar.
+    pub fn set_lighting(&mut self, zone: u8, l: Lighting) -> Result<(), AsusError> {
+        self.ensure_verified()?;
+        if zone >= LED_ZONES {
+            return Err(AsusError::InvalidZone(zone));
+        }
+        self.transport.write(&build_frame(SET_LED, &[zone, 0, l.mode, l.level, l.r, l.g, l.b]))?;
+        Ok(())
+    }
+
+    /// Botones y la función asignada a cada uno (pares código/tipo desde el byte 4).
+    pub fn read_buttons(&mut self) -> Result<Vec<ButtonBinding>, AsusError> {
+        let reply = self.query(GET_BUTTONS, &[])?;
+        let data = reply.get(4..).ok_or(AsusError::BadResponse)?;
+        Ok(data
+            .chunks_exact(2)
+            .take_while(|p| p[0] != 0 || p[1] != 0)
+            .map(|p| ButtonBinding { code: p[0], kind: p[1] })
+            .collect())
     }
 
     pub fn save(&mut self) -> Result<(), AsusError> {

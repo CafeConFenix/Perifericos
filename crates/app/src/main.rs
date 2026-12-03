@@ -8,7 +8,7 @@ mod tray;
 
 use eframe::egui::{self, RichText};
 use hidapi::HidApi;
-use periferico_core::asus::{Gladius3, Lighting, SetLayout, DPI_MAX, DPI_MIN, DPI_STEP};
+use periferico_core::asus::{button_name, ButtonBinding, Gladius3, Lighting, SetLayout, DPI_MAX, DPI_MIN, DPI_STEP};
 use periferico_core::config::Config;
 use periferico_core::hidpp::{voltage_to_percent, G733};
 use periferico_core::model::{features, Feature, Status};
@@ -39,6 +39,7 @@ enum MouseAction {
     Apply(CString),
     Refresh(CString),
     SetPolling(CString, u16),
+    SetLight(CString),
 }
 
 /// Lo que se lee del ratón de una vez (cada dato puede faltar por separado).
@@ -48,6 +49,7 @@ struct MouseInfo {
     dpi: Option<[u32; 4]>,
     polling: Option<u16>,
     light: Option<Lighting>,
+    buttons: Option<Vec<ButtonBinding>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,6 +82,9 @@ struct App {
     /// Formato de escritura que ha funcionado (se prueba el compacto y luego el rellenado).
     mouse_layout: SetLayout,
     mouse_light: Option<Lighting>,
+    mouse_buttons: Vec<ButtonBinding>,
+    light_mode: u8,
+    light_color: [u8; 3],
     headset_seen: bool,
     headset_battery_mv: Option<u16>,
     sidetone: u8,
@@ -141,6 +146,9 @@ fn main() -> eframe::Result {
                 mouse_polling: None,
                 mouse_layout: SetLayout::Padded,
                 mouse_light: None,
+                mouse_buttons: Vec::new(),
+                light_mode: 1,
+                light_color: [0xFF, 0x00, 0xFF],
                 headset_seen: false,
                 headset_battery_mv: None,
                 sidetone: 0,
@@ -274,6 +282,7 @@ impl App {
                 dpi: mouse.read_dpi_stages().ok(),
                 polling: mouse.read_polling_hz().ok(),
                 light: mouse.read_lighting(0).ok(),
+                buttons: mouse.read_buttons().ok(),
             })
         })();
         match result {
@@ -281,6 +290,13 @@ impl App {
                 self.mouse_battery = info.battery;
                 self.mouse_polling = info.polling;
                 self.mouse_light = info.light;
+                if let Some(l) = info.light {
+                    self.light_mode = l.mode;
+                    self.light_color = [l.r, l.g, l.b];
+                }
+                if let Some(b) = info.buttons {
+                    self.mouse_buttons = b;
+                }
                 // El ratón guarda sus ajustes: lo que dice él manda sobre lo guardado aquí.
                 if let Some(s) = info.stage {
                     self.cfg.active_stage = s;
@@ -332,8 +348,17 @@ impl App {
             mouse.set_dpi_stage(i as u8, *dpi).map_err(|e| format!("{e:?}"))?;
         }
         mouse.set_active_stage(self.cfg.active_stage).map_err(|e| format!("{e:?}"))?;
+        // Se lee antes de guardar y con reintentos: justo después de escribir el ratón tarda en contestar.
+        let mut read = None;
+        for _ in 0..6 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if let Ok(v) = mouse.read_dpi_stages() {
+                read = Some(v);
+                break;
+            }
+        }
         let saved = mouse.save().is_ok();
-        Ok((saved, mouse.read_dpi_stages().ok()))
+        Ok((saved, read))
     }
 
     /// Escribe el sondeo y lo lee de vuelta (con reintentos: justo tras escribir el ratón
@@ -397,6 +422,42 @@ impl App {
             let _ = mouse.save();
         }
         Ok(read)
+    }
+
+    /// Escribe la luz en las 3 zonas, la lee de vuelta para comprobarla y entonces la guarda.
+    fn set_mouse_light(&mut self, path: &CString) {
+        let level = self.mouse_light.map(|l| l.level).unwrap_or(0x32);
+        let wanted = Lighting { mode: self.light_mode, level, r: self.light_color[0], g: self.light_color[1], b: self.light_color[2] };
+        let result = (|| -> Result<Option<Lighting>, String> {
+            let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+            let dev = api.open_path(path).map_err(|e| e.to_string())?;
+            let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
+            mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
+            for zone in 0..periferico_core::asus::LED_ZONES {
+                mouse.set_lighting(zone, wanted).map_err(|e| format!("zona {zone}: {e:?}"))?;
+            }
+            let mut read = None;
+            for _ in 0..6 {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                if let Ok(v) = mouse.read_lighting(0) {
+                    read = Some(v);
+                    break;
+                }
+            }
+            if read.is_none() || read == Some(wanted) {
+                let _ = mouse.save();
+            }
+            Ok(read)
+        })();
+        self.message = Some(match result {
+            Ok(Some(l)) if l == wanted => {
+                self.mouse_light = Some(l);
+                (true, "Luz del ratón aplicada y verificada".to_string())
+            }
+            Ok(Some(l)) => (false, format!("El ratón informa de modo {}, color #{:02X}{:02X}{:02X} en vez de lo pedido (modo {}, #{:02X}{:02X}{:02X})", l.mode, l.r, l.g, l.b, wanted.mode, wanted.r, wanted.g, wanted.b)),
+            Ok(None) => (true, "Luz enviada, pero el ratón no contestó a la comprobación; pulsa Actualizar".to_string()),
+            Err(e) => (false, e),
+        });
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -475,7 +536,7 @@ impl App {
                 for (feature, status) in features(kind) {
                     let shown_above = match kind {
                         DeviceKind::Mouse => matches!(feature, Feature::Dpi | Feature::Battery | Feature::PollingRate | Feature::Lighting),
-                        DeviceKind::Headset => matches!(feature, Feature::Battery | Feature::Sidetone),
+                        DeviceKind::Headset => matches!(feature, Feature::Battery | Feature::Sidetone | Feature::Lighting),
                         DeviceKind::Keyboard => false,
                     };
                     if found.is_some() && shown_above {
@@ -497,6 +558,7 @@ impl App {
         match action {
             Some(MouseAction::Apply(path)) => self.apply_mouse(&path),
             Some(MouseAction::SetPolling(path, hz)) => self.set_polling(&path, hz),
+            Some(MouseAction::SetLight(path)) => self.set_mouse_light(&path),
             Some(MouseAction::Refresh(path)) => {
                 self.message = None;
                 self.read_mouse(&path);
@@ -584,7 +646,7 @@ impl App {
                 Some(l) => {
                     ui.label(RichText::new("■").size(18.0).color(egui::Color32::from_rgb(l.r, l.g, l.b)));
                     ui.label(
-                        RichText::new(format!("Iluminación: modo {}, color #{:02X}{:02X}{:02X}", l.mode, l.r, l.g, l.b))
+                        RichText::new(format!("Iluminación actual: modo {}, color #{:02X}{:02X}{:02X}", l.mode, l.r, l.g, l.b))
                             .color(theme::MUTED),
                     );
                 }
@@ -592,7 +654,15 @@ impl App {
                     ui.label(RichText::new("Iluminación: sin datos").color(theme::MUTED));
                 }
             }
-            ui.label(RichText::new("solo lectura").size(12.0).color(theme::WARN));
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Modo").color(theme::MUTED));
+            ui.add(egui::DragValue::new(&mut self.light_mode).range(0..=7));
+            ui.color_edit_button_srgb(&mut self.light_color);
+            if ui.button("Aplicar luz").clicked() {
+                *action = Some(MouseAction::SetLight(path.clone()));
+            }
+            ui.label(RichText::new("experimental · tu modo actual es el pulso").size(12.0).color(theme::WARN));
         });
         ui.label(RichText::new("Etapas de DPI").color(theme::MUTED));
         let mut changed = false;
@@ -615,6 +685,13 @@ impl App {
             .min_size(egui::vec2(200.0, 36.0));
         if ui.add(apply).clicked() {
             *action = Some(MouseAction::Apply(path.clone()));
+        }
+        if !self.mouse_buttons.is_empty() {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Botones (solo lectura; reasignar está pendiente)").color(theme::MUTED));
+            for (i, b) in self.mouse_buttons.iter().enumerate() {
+                ui.label(RichText::new(format!("Botón {}: {}", i + 1, button_name(b.code))).size(13.0).color(theme::MUTED));
+            }
         }
     }
 

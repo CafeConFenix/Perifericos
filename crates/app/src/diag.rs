@@ -127,6 +127,9 @@ pub fn headset(api: &HidApi, path: &CStr) -> Dump {
         ("0x8010 fn0".into(), 0x8010, 0, vec![]),
         ("0x8310 fn0".into(), 0x8310, 0, vec![]),
         ("0x8070 fn0".into(), 0x8070, 0, vec![]),
+        // 0x8310 parece el ecualizador (10 bandas): frecuencias y ganancias actuales.
+        ("0x8310 fn1 frecuencias".into(), 0x8310, 1, vec![0]),
+        ("0x8310 fn2 ganancias".into(), 0x8310, 2, vec![0]),
     ];
     // Zonas 0 y 1 (las únicas que existen) y los primeros efectos de cada una.
     for zone in 0..2u8 {
