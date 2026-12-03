@@ -8,14 +8,14 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 
 ## Estructura
 
-- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 60 tests.
+- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 68 tests.
 - `crates/app`: interfaz (egui, estilo oscuro con barra lateral y acento verde), bandeja, transporte HID (hidapi) y logo (`assets/icon.svg`).
 
 ## Estado
 
 | Dispositivo | Hecho | Falta |
 | --- | --- | --- |
-| Gladius III Wireless | Detección, DPI por etapas (se aplica y se vuelve a leer para verificar), etapa activa, guardar, batería. **Solo lectura:** frecuencia de sondeo e iluminación | Cambiar sondeo e iluminación; botones |
+| Gladius III Wireless | Detección, DPI por etapas (se aplica y se vuelve a leer para verificar), etapa activa, guardar, batería. Cambio de sondeo (experimental, se verifica por lectura y se restaura si falla); si el DPI no se aplica reintenta con otro formato de escritura. **Solo lectura:** iluminación | Cambiar iluminación; botones |
 | Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje (función `0x1F20`) y sidetone (`0x8300`), **experimentales** | Luces (función `0x8070`, ya detectada) |
 | RK-M75 (`258A:0150`) | Detección, volcado de descriptores e informes de características | Protocolo de luces y teclas |
 
@@ -23,7 +23,7 @@ Los datos del ratón se han decodificado a partir de un volcado real (los tests 
 
 ## Cómo descubrir lo que falta (sin Wireshark)
 
-En la pestaña **Prueba de hardware** hay tres botones de solo lectura: *Volcar ratón*, *Volcar cascos* y *Volcar teclado*. Si repites un volcado después de cambiar UN ajuste en el programa oficial (Armoury Crate, G HUB, el programa de RK), la app añade al final los bytes que han cambiado, que es lo que identifica cada campo.
+En la pestaña **Prueba de hardware** hay tres botones de solo lectura: *Volcar ratón*, *Volcar cascos* (incluye consultas en bruto a las luces `0x8070`) y *Volcar teclado*. Si repites un volcado después de cambiar UN ajuste en el programa oficial (Armoury Crate, G HUB, el programa de RK), la app añade al final los bytes que han cambiado, que es lo que identifica cada campo.
 
 ## Fuentes de los protocolos
 

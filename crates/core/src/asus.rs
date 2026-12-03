@@ -29,7 +29,7 @@ pub const LED_ZONES: u8 = 3;
 
 /// Frecuencias de sondeo según el byte 12 de GET_SETTINGS(0). Verificado solo el
 /// extremo: con el sondeo al máximo el ratón devuelve 3.
-const POLLING_HZ: [u16; 4] = [125, 250, 500, 1000];
+pub const POLLING_HZ: [u16; 4] = [125, 250, 500, 1000];
 
 /// Lectura de una zona de luz. El color (bytes 6-8) coincide con lo visto en el
 /// ratón (morado = FF 00 FF); `mode` y `level` se interpretan sin confirmar.
@@ -47,6 +47,7 @@ pub enum AsusError {
     InvalidDpi(u32),
     InvalidStage(u8),
     InvalidZone(u8),
+    InvalidPolling(u16),
     /// Se intentó escribir antes de que el ratón respondiera al saludo.
     NotVerified,
     /// El ratón respondió, pero no con lo esperado.
@@ -80,14 +81,35 @@ pub fn build_frame(code: u16, params: &[u8]) -> Vec<u8> {
     frame
 }
 
+/// Cómo se coloca el valor en SET_SETTING: justo tras el campo (compacto, el
+/// documentado) o tras un byte a cero (rellenado, variante por si el compacto no se aplica).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SetLayout {
+    #[default]
+    Compact,
+    Padded,
+}
+
 pub struct Gladius3<T: Transport> {
     transport: T,
     verified: bool,
+    layout: SetLayout,
 }
 
 impl<T: Transport> Gladius3<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, verified: false }
+        Self { transport, verified: false, layout: SetLayout::Compact }
+    }
+
+    pub fn set_layout(&mut self, layout: SetLayout) {
+        self.layout = layout;
+    }
+
+    /// Frecuencia de sondeo (campo 4, índice en `POLLING_HZ`).
+    pub fn set_polling_hz(&mut self, hz: u16) -> Result<(), AsusError> {
+        self.ensure_verified()?;
+        let index = POLLING_HZ.iter().position(|&h| h == hz).ok_or(AsusError::InvalidPolling(hz))?;
+        self.set_setting(4, index as u16)
     }
 
     pub fn transport(&self) -> &T {
@@ -209,7 +231,11 @@ impl<T: Transport> Gladius3<T> {
 
     fn set_setting(&mut self, field: u8, value: u16) -> Result<(), AsusError> {
         let v = value.to_le_bytes();
-        self.transport.write(&build_frame(SET_SETTING, &[field, v[0], v[1]]))?;
+        let params: Vec<u8> = match self.layout {
+            SetLayout::Compact => vec![field, v[0], v[1]],
+            SetLayout::Padded => vec![field, 0, v[0], v[1]],
+        };
+        self.transport.write(&build_frame(SET_SETTING, &params))?;
         Ok(())
     }
 }

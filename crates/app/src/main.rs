@@ -8,7 +8,7 @@ mod tray;
 
 use eframe::egui::{self, RichText};
 use hidapi::HidApi;
-use periferico_core::asus::{Gladius3, Lighting, DPI_MAX, DPI_MIN, DPI_STEP};
+use periferico_core::asus::{Gladius3, Lighting, SetLayout, DPI_MAX, DPI_MIN, DPI_STEP};
 use periferico_core::config::Config;
 use periferico_core::hidpp::{voltage_to_percent, G733};
 use periferico_core::model::{features, Feature, Status};
@@ -38,6 +38,7 @@ enum Page {
 enum MouseAction {
     Apply(CString),
     Refresh(CString),
+    SetPolling(CString, u16),
 }
 
 /// Lo que se lee del ratón de una vez (cada dato puede faltar por separado).
@@ -67,6 +68,8 @@ struct App {
     mouse_seen: bool,
     mouse_battery: Option<u8>,
     mouse_polling: Option<u16>,
+    /// Formato de escritura que ha funcionado (se prueba el compacto y luego el rellenado).
+    mouse_layout: SetLayout,
     mouse_light: Option<Lighting>,
     headset_seen: bool,
     headset_battery_mv: Option<u16>,
@@ -125,6 +128,7 @@ fn main() -> eframe::Result {
                 mouse_seen: false,
                 mouse_battery: None,
                 mouse_polling: None,
+                mouse_layout: SetLayout::Compact,
                 mouse_light: None,
                 headset_seen: false,
                 headset_battery_mv: None,
@@ -258,30 +262,75 @@ impl App {
     }
 
     fn apply_mouse(&mut self, path: &CString) {
-        let result = (|| -> Result<(bool, Option<[u32; 4]>), String> {
-            let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
-            let dev = api.open_path(path).map_err(|e| e.to_string())?;
-            let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
-            mouse.handshake().map_err(|e| format!("El ratón no respondió como se esperaba ({e:?})"))?;
-            for (i, dpi) in self.cfg.dpi_stages.iter().enumerate() {
-                mouse.set_dpi_stage(i as u8, *dpi).map_err(|e| format!("{e:?}"))?;
-            }
-            mouse.set_active_stage(self.cfg.active_stage).map_err(|e| format!("{e:?}"))?;
-            let saved = mouse.save().is_ok();
-            // Se vuelve a leer del ratón para comprobar que hizo caso.
-            Ok((saved, mouse.read_dpi_stages().ok()))
-        })();
         let wanted = self.cfg.dpi_stages;
-        self.message = Some(match result {
+        let mut layout = self.mouse_layout;
+        let mut outcome = self.try_apply_dpi(path, layout);
+        // Si el ratón no hizo caso, se reintenta con el otro formato de escritura.
+        if matches!(&outcome, Ok((_, Some(read))) if *read != wanted) {
+            let other = if layout == SetLayout::Compact { SetLayout::Padded } else { SetLayout::Compact };
+            let retry = self.try_apply_dpi(path, other);
+            if matches!(&retry, Ok((_, Some(read))) if *read == wanted) {
+                layout = other;
+                outcome = retry;
+            }
+        }
+        if matches!(&outcome, Ok((_, Some(read))) if *read == wanted) {
+            self.mouse_layout = layout;
+        }
+        self.message = Some(match outcome {
             Ok((saved, Some(read))) if read == wanted => {
                 let tail = if saved { " y guardados en el ratón" } else { " (no se pudieron guardar en el ratón)" };
-                (true, format!("DPI aplicados y verificados{tail}"))
+                (true, format!("DPI aplicados y verificados{tail} (formato {layout:?})"))
             }
-            Ok((_, Some(read))) => (false, format!("El ratón informa de {read:?} en vez de {wanted:?}")),
+            Ok((_, Some(read))) => (false, format!("El ratón informa de {read:?} en vez de {wanted:?} con los dos formatos de escritura")),
             Ok((_, None)) => (true, "DPI enviados, pero no se pudo comprobar lo que el ratón guardó".to_string()),
             Err(e) => (false, e),
         });
         self.save();
+    }
+
+    fn try_apply_dpi(&self, path: &CString, layout: SetLayout) -> Result<(bool, Option<[u32; 4]>), String> {
+        let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+        let dev = api.open_path(path).map_err(|e| e.to_string())?;
+        let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
+        mouse.set_layout(layout);
+        mouse.handshake().map_err(|e| format!("El ratón no respondió como se esperaba ({e:?})"))?;
+        for (i, dpi) in self.cfg.dpi_stages.iter().enumerate() {
+            mouse.set_dpi_stage(i as u8, *dpi).map_err(|e| format!("{e:?}"))?;
+        }
+        mouse.set_active_stage(self.cfg.active_stage).map_err(|e| format!("{e:?}"))?;
+        let saved = mouse.save().is_ok();
+        Ok((saved, mouse.read_dpi_stages().ok()))
+    }
+
+    /// Escribe el sondeo y lo vuelve a leer; si no coincide, restaura el valor anterior.
+    fn set_polling(&mut self, path: &CString, hz: u16) {
+        let previous = self.mouse_polling;
+        let result = (|| -> Result<Option<u16>, String> {
+            let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+            let dev = api.open_path(path).map_err(|e| e.to_string())?;
+            let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
+            mouse.set_layout(self.mouse_layout);
+            mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
+            mouse.set_polling_hz(hz).map_err(|e| format!("{e:?}"))?;
+            let _ = mouse.save();
+            let read = mouse.read_polling_hz().ok();
+            if read != Some(hz) {
+                if let Some(old) = previous {
+                    let _ = mouse.set_polling_hz(old);
+                    let _ = mouse.save();
+                }
+            }
+            Ok(read)
+        })();
+        self.message = Some(match result {
+            Ok(Some(r)) if r == hz => {
+                self.mouse_polling = Some(r);
+                (true, format!("Sondeo a {hz} Hz verificado"))
+            }
+            Ok(read) => (false, format!("El ratón no aceptó {hz} Hz (leído: {read:?}); se ha restaurado el valor anterior")),
+            Err(e) => (false, e),
+        });
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -381,6 +430,7 @@ impl App {
         }
         match action {
             Some(MouseAction::Apply(path)) => self.apply_mouse(&path),
+            Some(MouseAction::SetPolling(path, hz)) => self.set_polling(&path, hz),
             Some(MouseAction::Refresh(path)) => {
                 self.message = None;
                 self.read_mouse(&path);
@@ -435,7 +485,12 @@ impl App {
                 None => "Frecuencia de sondeo: sin datos".to_string(),
             };
             ui.label(RichText::new(polling).color(theme::MUTED));
-            ui.label(RichText::new("solo lectura").size(12.0).color(theme::WARN));
+            for hz in periferico_core::asus::POLLING_HZ {
+                if ui.selectable_label(self.mouse_polling == Some(hz), format!("{hz}")).clicked() {
+                    *action = Some(MouseAction::SetPolling(path.clone(), hz));
+                }
+            }
+            ui.label(RichText::new("experimental").size(12.0).color(theme::WARN));
         });
         ui.horizontal(|ui| {
             match self.mouse_light {

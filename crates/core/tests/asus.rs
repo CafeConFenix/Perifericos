@@ -256,3 +256,49 @@ fn solo_hay_tres_zonas_de_luz() {
     assert_eq!(mouse.read_lighting(3), Err(AsusError::InvalidZone(3)));
     assert_eq!(mouse.transport().written.len(), 1); // solo el saludo
 }
+
+// --- Formato de escritura alternativo y sondeo ---
+
+#[test]
+fn con_formato_rellenado_el_valor_va_despues_de_un_byte_a_cero() {
+    let mut mouse = verified_mouse(vec![]);
+    mouse.set_layout(SetLayout::Padded);
+    mouse.set_dpi_stage(1, 1600).unwrap();
+    assert_eq!(&mouse.transport().written[1][..6], &[0x51, 0x31, 1, 0, 31, 0]);
+}
+
+#[test]
+fn el_formato_por_defecto_sigue_siendo_el_compacto() {
+    let mut mouse = verified_mouse(vec![]);
+    mouse.set_active_stage(1).unwrap();
+    assert_eq!(&mouse.transport().written[1][..5], &[0x51, 0x31, 9, 1, 0]);
+}
+
+#[test]
+fn el_sondeo_se_escribe_en_el_campo_4_con_el_indice_de_la_tabla() {
+    let mut mouse = verified_mouse(vec![]);
+    mouse.set_polling_hz(500).unwrap();
+    assert_eq!(&mouse.transport().written[1][..5], &[0x51, 0x31, 4, 2, 0]);
+}
+
+#[test]
+fn el_sondeo_tambien_respeta_el_formato_rellenado() {
+    let mut mouse = verified_mouse(vec![]);
+    mouse.set_layout(SetLayout::Padded);
+    mouse.set_polling_hz(1000).unwrap();
+    assert_eq!(&mouse.transport().written[1][..6], &[0x51, 0x31, 4, 0, 3, 0]);
+}
+
+#[test]
+fn una_frecuencia_de_sondeo_inexistente_no_toca_el_raton() {
+    let mut mouse = verified_mouse(vec![]);
+    assert_eq!(mouse.set_polling_hz(300), Err(AsusError::InvalidPolling(300)));
+    assert_eq!(mouse.transport().written.len(), 1); // solo el saludo
+}
+
+#[test]
+fn escribir_el_sondeo_sin_saludo_no_toca_el_raton() {
+    let mut mouse = Gladius3::new(MockTransport::default());
+    assert_eq!(mouse.set_polling_hz(500), Err(AsusError::NotVerified));
+    assert!(mouse.transport().written.is_empty());
+}

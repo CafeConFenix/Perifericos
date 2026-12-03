@@ -156,6 +156,12 @@ impl<T: Transport> G733<T> {
         Ok(Battery { millivolts: u16::from_be_bytes([r[4], r[5]]), flags: r[6] })
     }
 
+    /// Llamada sin interpretar a una función cualquiera (para diagnóstico).
+    pub fn raw_call(&mut self, feature_id: u16, function: u8, params: &[u8]) -> Result<Vec<u8>, HidppError> {
+        let i = self.require(feature_id)?;
+        self.call(i, function, params)
+    }
+
     pub fn sidetone(&mut self) -> Result<u8, HidppError> {
         let i = self.require(SIDETONE)?;
         Ok(self.call(i, 0, &[])?[4])

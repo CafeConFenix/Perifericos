@@ -141,3 +141,17 @@ fn lista_las_funciones_del_dispositivo() {
     ]);
     assert_eq!(g.list_features(), Ok(vec![(0, 0x0000), (1, 0x1001), (2, 0x8300)]));
 }
+
+#[test]
+fn llamada_en_bruto_busca_el_indice_y_devuelve_la_respuesta_completa() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 1, &[1, 2, 3])]);
+    let r = g.raw_call(0x8070, 1, &[2]).unwrap();
+    assert_eq!(&r[4..7], &[1, 2, 3]);
+    assert_eq!(&g.transport().written[1][..5], &[0x11, 0xFF, 0x04, 0x1A, 2]);
+}
+
+#[test]
+fn llamada_en_bruto_a_una_funcion_inexistente_lo_dice() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x00])]);
+    assert_eq!(g.raw_call(0x8070, 0, &[]), Err(HidppError::NotSupported(0x8070)));
+}

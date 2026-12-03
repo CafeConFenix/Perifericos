@@ -118,7 +118,31 @@ pub fn headset(api: &HidApi, path: &CStr) -> Dump {
         Ok(s) => out += &format!("sidetone: {s}\n"),
         Err(e) => out += &format!("sidetone: error {e:?}\n"),
     }
-    Dump::text(&out)
+    // Funciones sin interpretar, solo lectura (la función 0 de cada una es siempre una consulta).
+    out += "\nFUNCIONES EN BRUTO (solo lectura)\n";
+    let probes: [(&str, u16, u8, &[u8]); 10] = [
+        ("0x0003 fn0", 0x0003, 0, &[]),
+        ("0x0005 fn0", 0x0005, 0, &[]),
+        ("0x8300 fn0", 0x8300, 0, &[]),
+        ("0x8010 fn0", 0x8010, 0, &[]),
+        ("0x8310 fn0", 0x8310, 0, &[]),
+        ("0x8070 fn0", 0x8070, 0, &[]),
+        ("0x8070 fn1 zona 0", 0x8070, 1, &[0]),
+        ("0x8070 fn1 zona 1", 0x8070, 1, &[1]),
+        ("0x8070 fn1 zona 2", 0x8070, 1, &[2]),
+        ("0x8070 fn1 zona 3", 0x8070, 1, &[3]),
+    ];
+    let mut sections = Vec::new();
+    for (name, feature, function, params) in probes {
+        match g733.raw_call(feature, function, params) {
+            Ok(r) => {
+                out += &format!("{name}: {}\n", hex(&r, 20));
+                sections.push((name.to_string(), r));
+            }
+            Err(e) => out += &format!("{name}: error {e:?}\n"),
+        }
+    }
+    Dump { text: out, sections }
 }
 
 /// Descriptores de informe de cada interfaz del teclado y lectura de sus informes
