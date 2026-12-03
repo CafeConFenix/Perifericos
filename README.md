@@ -32,3 +32,7 @@ libratbag (`src/asus.h`), rog-mouse-control-center, rogdrv-web (MIT, con avisos 
 ## Pestaña "Prueba de hardware"
 
 Lista las interfaces HID que ve Windows con VID:PID, página de uso e interfaz.
+
+## Teclado RK-M75
+
+No está soportado por Rangoli (no hay configuración para `258A:0150`), así que su protocolo se descubrirá capturando el programa oficial: ver `docs/CAPTURA_TECLADO.md`.

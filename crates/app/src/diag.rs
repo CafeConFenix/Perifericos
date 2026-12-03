@@ -120,21 +120,24 @@ pub fn headset(api: &HidApi, path: &CStr) -> Dump {
     }
     // Funciones sin interpretar, solo lectura (la función 0 de cada una es siempre una consulta).
     out += "\nFUNCIONES EN BRUTO (solo lectura)\n";
-    let probes: [(&str, u16, u8, &[u8]); 10] = [
-        ("0x0003 fn0", 0x0003, 0, &[]),
-        ("0x0005 fn0", 0x0005, 0, &[]),
-        ("0x8300 fn0", 0x8300, 0, &[]),
-        ("0x8010 fn0", 0x8010, 0, &[]),
-        ("0x8310 fn0", 0x8310, 0, &[]),
-        ("0x8070 fn0", 0x8070, 0, &[]),
-        ("0x8070 fn1 zona 0", 0x8070, 1, &[0]),
-        ("0x8070 fn1 zona 1", 0x8070, 1, &[1]),
-        ("0x8070 fn1 zona 2", 0x8070, 1, &[2]),
-        ("0x8070 fn1 zona 3", 0x8070, 1, &[3]),
+    let mut probes: Vec<(String, u16, u8, Vec<u8>)> = vec![
+        ("0x0003 fn0".into(), 0x0003, 0, vec![]),
+        ("0x0005 fn0".into(), 0x0005, 0, vec![]),
+        ("0x8300 fn0".into(), 0x8300, 0, vec![]),
+        ("0x8010 fn0".into(), 0x8010, 0, vec![]),
+        ("0x8310 fn0".into(), 0x8310, 0, vec![]),
+        ("0x8070 fn0".into(), 0x8070, 0, vec![]),
     ];
+    // Zonas 0 y 1 (las únicas que existen) y los primeros efectos de cada una.
+    for zone in 0..2u8 {
+        probes.push((format!("0x8070 fn1 zona {zone}"), 0x8070, 1, vec![zone]));
+        for effect in 0..6u8 {
+            probes.push((format!("0x8070 fn2 zona {zone} efecto {effect}"), 0x8070, 2, vec![zone, effect]));
+        }
+    }
     let mut sections = Vec::new();
     for (name, feature, function, params) in probes {
-        match g733.raw_call(feature, function, params) {
+        match g733.raw_call(feature, function, &params) {
             Ok(r) => {
                 out += &format!("{name}: {}\n", hex(&r, 20));
                 sections.push((name.to_string(), r));
