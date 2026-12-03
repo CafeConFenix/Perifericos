@@ -42,6 +42,8 @@ pub enum HidppError {
     NotSupported(u16),
     InvalidLevel(u8),
     InvalidZone(u8),
+    /// Los cascos no listan ese efecto (identificador).
+    NotSupportedEffect(u16),
     BadResponse,
 }
 
@@ -182,13 +184,28 @@ impl<T: Transport> G733<T> {
         Ok(())
     }
 
+    /// Índice con el que los cascos listan un efecto (el identificador no tiene por qué
+    /// coincidir: en los G733 la respiración es el índice 2 y su identificador 0x0A).
+    fn light_effect_index(&mut self, zone: u8, effect_id: u16) -> Result<u8, HidppError> {
+        for index in 0..8u8 {
+            match self.raw_call(LED_EFFECTS, 2, &[zone, index]) {
+                Ok(r) if r.len() >= 8 && u16::from_be_bytes([r[6], r[7]]) == effect_id => return Ok(index),
+                Ok(_) => {}
+                Err(HidppError::Device(_)) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(HidppError::NotSupportedEffect(effect_id))
+    }
+
     /// Respiración (efecto 0x0A). El orden de los parámetros sigue el estándar; sin verificar.
     pub fn set_light_breathing(&mut self, zone: u8, r: u8, g: u8, b: u8, period_ms: u16) -> Result<(), HidppError> {
         if zone >= LED_ZONES {
             return Err(HidppError::InvalidZone(zone));
         }
+        let index = self.light_effect_index(zone, LED_EFFECT_BREATHING as u16)?;
         let p = period_ms.to_be_bytes();
-        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_BREATHING, r, g, b, p[0], p[1], 0x00, LED_BRIGHTNESS])?;
+        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, index, r, g, b, p[0], p[1], 0x00, LED_BRIGHTNESS])?;
         Ok(())
     }
 
@@ -197,8 +214,9 @@ impl<T: Transport> G733<T> {
         if zone >= LED_ZONES {
             return Err(HidppError::InvalidZone(zone));
         }
+        let index = self.light_effect_index(zone, LED_EFFECT_CYCLE as u16)?;
         let p = period_ms.to_be_bytes();
-        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_CYCLE, 0, 0, 0, 0, 0, p[0], p[1], LED_BRIGHTNESS])?;
+        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, index, 0, 0, 0, 0, 0, p[0], p[1], LED_BRIGHTNESS])?;
         Ok(())
     }
 

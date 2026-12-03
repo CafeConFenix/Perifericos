@@ -139,7 +139,7 @@ fn main() -> eframe::Result {
                 mouse_seen: false,
                 mouse_battery: None,
                 mouse_polling: None,
-                mouse_layout: SetLayout::Compact,
+                mouse_layout: SetLayout::Padded,
                 mouse_light: None,
                 headset_seen: false,
                 headset_battery_mv: None,
@@ -337,50 +337,66 @@ impl App {
     }
 
     /// Escribe el sondeo y lo lee de vuelta (con reintentos: justo tras escribir el ratón
-    /// puede tardar en contestar). Solo restaura el valor anterior si la lectura responde
-    /// y el valor es otro; si no se puede leer, no se toca nada. Se guarda al final.
+    /// puede tardar en contestar). Prueba primero el formato de escritura recordado y, si el
+    /// ratón no cambia, el otro. Solo restaura el valor anterior si ninguno funcionó y el
+    /// ratón contesta; si no se puede leer, no se toca nada. Se guarda al final.
     fn set_polling(&mut self, path: &CString, hz: u16) {
         let previous = self.mouse_polling;
-        let result = (|| -> Result<Option<u16>, String> {
-            let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
-            let dev = api.open_path(path).map_err(|e| e.to_string())?;
-            let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
-            mouse.set_layout(self.mouse_layout);
-            mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
-            mouse.set_polling_hz(hz).map_err(|e| format!("{e:?}"))?;
-            let mut read = None;
-            for _ in 0..6 {
-                std::thread::sleep(std::time::Duration::from_millis(120));
-                if let Ok(v) = mouse.read_polling_hz() {
-                    read = Some(v);
-                    break;
-                }
+        let first = self.mouse_layout;
+        let second = if first == SetLayout::Padded { SetLayout::Compact } else { SetLayout::Padded };
+        let mut outcome: Result<(Option<u16>, SetLayout), String> = Err("sin intentar".to_string());
+        for layout in [first, second] {
+            outcome = self.try_set_polling(path, hz, layout, None).map(|r| (r, layout));
+            if matches!(&outcome, Ok((Some(v), _)) if *v == hz) || matches!(&outcome, Ok((None, _)) | Err(_)) {
+                break;
             }
-            match read {
-                Some(v) if v != hz => {
-                    if let Some(old) = previous {
-                        let _ = mouse.set_polling_hz(old);
-                        let _ = mouse.save();
-                    }
-                }
-                _ => {
-                    let _ = mouse.save();
-                }
+        }
+        // Ninguno funcionó pero el ratón contesta: se deja como estaba.
+        if matches!(&outcome, Ok((Some(v), _)) if *v != hz) {
+            if let Some(old) = previous {
+                let _ = self.try_set_polling(path, old, first, Some(()));
             }
-            Ok(read)
-        })();
-        self.message = Some(match result {
-            Ok(Some(r)) if r == hz => {
+        }
+        self.message = Some(match outcome {
+            Ok((Some(r), layout)) if r == hz => {
                 self.mouse_polling = Some(r);
-                (true, format!("Sondeo a {hz} Hz verificado"))
+                self.mouse_layout = layout;
+                (true, format!("Sondeo a {hz} Hz verificado (formato {layout:?})"))
             }
-            Ok(Some(r)) => (false, format!("El ratón no aceptó {hz} Hz (leído: {r} Hz); se ha restaurado el valor anterior")),
-            Ok(None) => {
+            Ok((Some(r), _)) => (false, format!("El ratón no aceptó {hz} Hz con ningún formato (leído: {r} Hz); se ha dejado como estaba")),
+            Ok((None, _)) => {
                 self.mouse_polling = Some(hz);
                 (true, format!("Sondeo enviado a {hz} Hz, pero el ratón no contestó a la comprobación; pulsa Actualizar para ver el valor real"))
             }
             Err(e) => (false, e),
         });
+    }
+
+    /// Una escritura de sondeo con un formato dado y su lectura de comprobación.
+    /// `restore` indica que es una restauración: no hace falta comprobar nada.
+    fn try_set_polling(&self, path: &CString, hz: u16, layout: SetLayout, restore: Option<()>) -> Result<Option<u16>, String> {
+        let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+        let dev = api.open_path(path).map_err(|e| e.to_string())?;
+        let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
+        mouse.set_layout(layout);
+        mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
+        mouse.set_polling_hz(hz).map_err(|e| format!("{e:?}"))?;
+        if restore.is_some() {
+            let _ = mouse.save();
+            return Ok(Some(hz));
+        }
+        let mut read = None;
+        for _ in 0..6 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if let Ok(v) = mouse.read_polling_hz() {
+                read = Some(v);
+                break;
+            }
+        }
+        if read.is_none() || read == Some(hz) {
+            let _ = mouse.save();
+        }
+        Ok(read)
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {

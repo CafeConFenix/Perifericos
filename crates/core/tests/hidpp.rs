@@ -180,23 +180,54 @@ fn una_zona_de_luz_inexistente_no_toca_los_cascos() {
     assert!(g.transport().written.is_empty());
 }
 
-#[test]
-fn la_respiracion_lleva_color_periodo_y_brillo() {
-    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 3, &[])]);
-    g.set_light_breathing(0, 0x10, 0x20, 0x30, 4000).unwrap();
-    assert_eq!(
-        &g.transport().written[1][..13],
-        &[0x11, 0xFF, 0x04, 0x3A, 0, 0x0A, 0x10, 0x20, 0x30, 0x0F, 0xA0, 0x00, 100]
-    );
+/// Respuesta de GetZoneEffectInfo: zona, índice, identificador del efecto (2 bytes).
+fn effect_info(zone: u8, index: u8, id: u16) -> Vec<u8> {
+    let b = id.to_be_bytes();
+    reply(0x04, 2, &[zone, index, b[0], b[1]])
 }
 
 #[test]
-fn el_ciclo_de_color_lleva_periodo_y_brillo() {
-    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 3, &[])]);
+fn la_respiracion_busca_su_indice_y_lo_usa_en_vez_del_identificador() {
+    // Como en el volcado real: indice 0 = apagado, 1 = fijo, 2 = respiracion (id 0x0A).
+    let mut g = headset(vec![
+        reply(0x00, 0, &[0x04]),
+        effect_info(0, 0, 0x0000),
+        effect_info(0, 1, 0x0001),
+        effect_info(0, 2, 0x000A),
+        reply(0x04, 3, &[]),
+    ]);
+    g.set_light_breathing(0, 0x10, 0x20, 0x30, 4000).unwrap();
+    let sent = &g.transport().written[4];
+    assert_eq!(&sent[..13], &[0x11, 0xFF, 0x04, 0x3A, 0, 2, 0x10, 0x20, 0x30, 0x0F, 0xA0, 0x00, 100]);
+}
+
+#[test]
+fn el_ciclo_busca_su_indice_y_lleva_periodo_y_brillo() {
+    let mut g = headset(vec![
+        reply(0x00, 0, &[0x04]),
+        effect_info(1, 0, 0x0000),
+        effect_info(1, 1, 0x0001),
+        effect_info(1, 2, 0x000A),
+        effect_info(1, 3, 0x0003),
+        reply(0x04, 3, &[]),
+    ]);
     g.set_light_cycle(1, 5000).unwrap();
-    assert_eq!(
-        &g.transport().written[1][..13],
-        &[0x11, 0xFF, 0x04, 0x3A, 1, 0x03, 0, 0, 0, 0, 0, 0x13, 0x88]
-    );
-    assert_eq!(g.transport().written[1][13], 100);
+    let sent = &g.transport().written[5];
+    assert_eq!(&sent[..13], &[0x11, 0xFF, 0x04, 0x3A, 1, 3, 0, 0, 0, 0, 0, 0x13, 0x88]);
+    assert_eq!(sent[13], 100);
+}
+
+#[test]
+fn un_efecto_que_los_cascos_no_tienen_se_dice_sin_enviar_nada() {
+    // Error de dispositivo (Device(2)) al pedir el índice 1: la lista acaba ahí.
+    let mut err = vec![0u8; FRAME_LEN];
+    err[0] = 0x11;
+    err[1] = 0xFF;
+    err[2] = 0xFF;
+    err[3] = 0x04;
+    err[4] = 0x2A;
+    err[5] = 0x02;
+    let mut g = headset(vec![reply(0x00, 0, &[0x04]), effect_info(0, 0, 0), err]);
+    assert_eq!(g.set_light_cycle(0, 1000), Err(HidppError::NotSupportedEffect(3)));
+    assert_eq!(g.transport().written.len(), 3); // búsqueda, sin orden de efecto
 }
