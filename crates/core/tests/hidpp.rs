@@ -155,3 +155,27 @@ fn llamada_en_bruto_a_una_funcion_inexistente_lo_dice() {
     let mut g = headset(vec![reply(0x00, 0, &[0x00])]);
     assert_eq!(g.raw_call(0x8070, 0, &[]), Err(HidppError::NotSupported(0x8070)));
 }
+
+#[test]
+fn el_color_fijo_se_envia_a_la_funcion_3_de_las_luces() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 3, &[])]);
+    g.set_light_color(1, 0xFF, 0x00, 0x80).unwrap();
+    assert_eq!(
+        &g.transport().written[1][..10],
+        &[0x11, 0xFF, 0x04, 0x3A, 1, 1, 0xFF, 0x00, 0x80, 0x00]
+    );
+}
+
+#[test]
+fn apagar_las_luces_usa_el_efecto_cero() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 3, &[])]);
+    g.set_light_off(0).unwrap();
+    assert_eq!(&g.transport().written[1][..6], &[0x11, 0xFF, 0x04, 0x3A, 0, 0]);
+}
+
+#[test]
+fn una_zona_de_luz_inexistente_no_toca_los_cascos() {
+    let mut g = headset(vec![]);
+    assert_eq!(g.set_light_color(2, 1, 2, 3), Err(HidppError::InvalidZone(2)));
+    assert!(g.transport().written.is_empty());
+}

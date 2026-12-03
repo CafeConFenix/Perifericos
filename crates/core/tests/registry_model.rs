@@ -74,7 +74,7 @@ fn los_cascos_se_controlan_por_la_pagina_ff43() {
 fn bateria_y_sidetone_de_los_cascos_son_experimentales() {
     assert_eq!(status(DeviceKind::Headset, Feature::Battery), Status::Experimental);
     assert_eq!(status(DeviceKind::Headset, Feature::Sidetone), Status::Experimental);
-    assert_eq!(status(DeviceKind::Headset, Feature::Lighting), Status::Pending);
+    assert_eq!(status(DeviceKind::Headset, Feature::Lighting), Status::Experimental);
 }
 
 #[test]

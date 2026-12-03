@@ -22,6 +22,13 @@ pub const BATTERY_VOLTAGE: u16 = 0x1001;
 /// el mismo de la captura `11 FF 08 0A`).
 pub const ADC_MEASUREMENT: u16 = 0x1F20;
 pub const SIDETONE: u16 = 0x8300;
+/// Efectos de color LED. Los G733 tienen 2 zonas y 4 efectos por zona (según el volcado
+/// real: apagado 0, fijo 1, respiración 0x0A, ciclo 3).
+pub const LED_EFFECTS: u16 = 0x8070;
+pub const LED_ZONES: u8 = 2;
+const LED_FN_SET_EFFECT: u8 = 3;
+const LED_EFFECT_OFF: u8 = 0;
+const LED_EFFECT_FIXED: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HidppError {
@@ -31,6 +38,7 @@ pub enum HidppError {
     /// El dispositivo no ofrece esa función.
     NotSupported(u16),
     InvalidLevel(u8),
+    InvalidZone(u8),
     BadResponse,
 }
 
@@ -160,6 +168,23 @@ impl<T: Transport> G733<T> {
     pub fn raw_call(&mut self, feature_id: u16, function: u8, params: &[u8]) -> Result<Vec<u8>, HidppError> {
         let i = self.require(feature_id)?;
         self.call(i, function, params)
+    }
+
+    /// Color fijo en una zona (sin persistir: se pierde al apagar los cascos).
+    pub fn set_light_color(&mut self, zone: u8, r: u8, g: u8, b: u8) -> Result<(), HidppError> {
+        if zone >= LED_ZONES {
+            return Err(HidppError::InvalidZone(zone));
+        }
+        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_FIXED, r, g, b, 0x00])?;
+        Ok(())
+    }
+
+    pub fn set_light_off(&mut self, zone: u8) -> Result<(), HidppError> {
+        if zone >= LED_ZONES {
+            return Err(HidppError::InvalidZone(zone));
+        }
+        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_OFF])?;
+        Ok(())
     }
 
     pub fn sidetone(&mut self) -> Result<u8, HidppError> {

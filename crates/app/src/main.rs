@@ -52,6 +52,8 @@ struct MouseInfo {
 
 enum HeadsetAction {
     ApplySidetone(CString),
+    LightColor(CString),
+    LightOff(CString),
     Refresh(CString),
 }
 
@@ -74,6 +76,7 @@ struct App {
     headset_seen: bool,
     headset_battery_mv: Option<u16>,
     sidetone: u8,
+    headset_color: [u8; 3],
     /// Texto del último volcado de diagnóstico.
     dump: String,
     /// Último volcado de cada dispositivo, para señalar qué bytes cambian entre dos.
@@ -133,6 +136,7 @@ fn main() -> eframe::Result {
                 headset_seen: false,
                 headset_battery_mv: None,
                 sidetone: 0,
+                headset_color: [0x00, 0xE6, 0x76],
                 dump: String::new(),
                 last_mouse_dump: None,
                 last_keyboard_dump: None,
@@ -226,6 +230,24 @@ impl App {
         self.message = Some(match result {
             Ok(()) => (true, format!("Sidetone ajustado a {level}")),
             Err(e) => (false, format!("No se pudo ajustar el sidetone: {e}")),
+        });
+    }
+
+    fn apply_headset_light(&mut self, path: &CString, color: Option<[u8; 3]>) {
+        let result = self.open_headset(path).and_then(|mut g| {
+            for zone in 0..periferico_core::hidpp::LED_ZONES {
+                let sent = match color {
+                    Some([r, gr, b]) => g.set_light_color(zone, r, gr, b),
+                    None => g.set_light_off(zone),
+                };
+                sent.map_err(|e| format!("zona {zone}: {e:?}"))?;
+            }
+            Ok(())
+        });
+        self.message = Some(match result {
+            Ok(()) if color.is_some() => (true, "Color enviado a las dos zonas; mira si cambian los cascos".to_string()),
+            Ok(()) => (true, "Luces apagadas (orden enviada); mira si cambian los cascos".to_string()),
+            Err(e) => (false, format!("No se pudieron cambiar las luces: {e}")),
         });
     }
 
@@ -439,6 +461,11 @@ impl App {
         }
         match headset_action {
             Some(HeadsetAction::ApplySidetone(path)) => self.apply_sidetone(&path),
+            Some(HeadsetAction::LightColor(path)) => {
+                let c = self.headset_color;
+                self.apply_headset_light(&path, Some(c));
+            }
+            Some(HeadsetAction::LightOff(path)) => self.apply_headset_light(&path, None),
             Some(HeadsetAction::Refresh(path)) => {
                 self.message = None;
                 self.read_headset(&path);
@@ -464,6 +491,17 @@ impl App {
             if ui.button("Aplicar").clicked() {
                 *action = Some(HeadsetAction::ApplySidetone(path.clone()));
             }
+        });
+        ui.label(RichText::new("Luces (2 zonas)").color(theme::MUTED));
+        ui.horizontal(|ui| {
+            ui.color_edit_button_srgb(&mut self.headset_color);
+            if ui.button("Color fijo").clicked() {
+                *action = Some(HeadsetAction::LightColor(path.clone()));
+            }
+            if ui.button("Apagar luces").clicked() {
+                *action = Some(HeadsetAction::LightOff(path.clone()));
+            }
+            ui.label(RichText::new("experimental").size(12.0).color(theme::WARN));
         });
         ui.label(RichText::new("Experimental: basado en el estándar HID++, sin probar con unos G733 reales.").size(12.0).color(theme::WARN));
     }

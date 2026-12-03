@@ -131,6 +131,7 @@ pub fn headset(api: &HidApi, path: &CStr) -> Dump {
     // Zonas 0 y 1 (las únicas que existen) y los primeros efectos de cada una.
     for zone in 0..2u8 {
         probes.push((format!("0x8070 fn1 zona {zone}"), 0x8070, 1, vec![zone]));
+        probes.push((format!("0x8070 fn4 zona {zone} (estado actual)"), 0x8070, 4, vec![zone]));
         for effect in 0..6u8 {
             probes.push((format!("0x8070 fn2 zona {zone} efecto {effect}"), 0x8070, 2, vec![zone, effect]));
         }

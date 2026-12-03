@@ -8,7 +8,7 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 
 ## Estructura
 
-- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 70 tests.
+- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 73 tests.
 - `crates/app`: interfaz (egui, estilo oscuro con barra lateral y acento verde), bandeja, transporte HID (hidapi) y logo (`assets/icon.svg`).
 
 ## Estado
@@ -16,7 +16,7 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 | Dispositivo | Hecho | Falta |
 | --- | --- | --- |
 | Gladius III Wireless | Detección, DPI por etapas (se aplica y se vuelve a leer para verificar), etapa activa, guardar, batería. Cambio de sondeo (experimental, se verifica por lectura y se restaura si falla); si el DPI no se aplica reintenta con otro formato de escritura. **Solo lectura:** iluminación | Cambiar iluminación; botones |
-| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje (función `0x1F20`) y sidetone (`0x8300`), **experimentales** | Luces (función `0x8070`, ya detectada) |
+| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje (función `0x1F20`) y sidetone (`0x8300`), **experimentales** | Luces: color fijo y apagado enviados (experimental, función `0x8070` fn 3; efectos respiración y ciclo pendientes) |
 | RK-M75 (`258A:0150`, y `258A:01AC` "Gaming KB", posible modo cable) | Detección, volcado de descriptores e informes de características | Protocolo de luces y teclas (aplazado: el usuario no puede capturar el tráfico del programa oficial) |
 
 Los datos del ratón se han decodificado a partir de un volcado real (los tests usan esos bytes). Sin verificar con el hardware: escribir ajustes, y todo lo de los cascos.
