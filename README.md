@@ -15,8 +15,8 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 
 | Dispositivo | Hecho | Falta |
 | --- | --- | --- |
-| Gladius III Wireless | Detección, DPI por etapas (se aplica y se vuelve a leer para verificar), etapa activa, guardar, batería. DPI (verificado por lectura), sondeo (verificado: 1000 Hz con el formato rellenado), iluminación (experimental, se verifica por lectura), lectura de botones | Reasignar botones |
-| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje (función `0x1F20`) y sidetone (`0x8300`), **experimentales** | Luces: color fijo y respiración (verificados), apagado y ciclo (función `0x8070` fn 3). Ecualizador (`0x8310`): solo se lee en el volcado |
+| Gladius III Wireless | Detección, DPI por etapas (se aplica y se vuelve a leer para verificar), etapa activa, guardar, batería. DPI (verificado por lectura), sondeo (verificado: 1000 Hz con el formato rellenado), iluminación (modos: 0 fija, 1 respiración, 2 ciclo, 4 apagada; se verifica por lectura), lectura de botones | Reasignar botones |
+| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje (función `0x1F20`) y sidetone (`0x8300`), **experimentales** | Luces: color fijo y respiración (verificados), apagado y ciclo, todos verificados (función `0x8070` fn 3). Ecualizador (`0x8310`): solo se lee en el volcado |
 | RK-M75 (`258A:0150`, y `258A:01AC` "Gaming KB", posible modo cable) | Detección, volcado de descriptores e informes de características | Protocolo de luces y teclas (aplazado: el usuario no puede capturar el tráfico del programa oficial) |
 
 Los datos del ratón se han decodificado a partir de un volcado real (los tests usan esos bytes). Sin verificar con el hardware: escribir ajustes, y todo lo de los cascos.

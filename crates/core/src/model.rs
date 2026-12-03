@@ -30,8 +30,8 @@ pub fn features(kind: DeviceKind) -> Vec<(Feature, Status)> {
     match kind {
         DeviceKind::Mouse => vec![
             (Dpi, Ready),
-            (PollingRate, Experimental),
-            (Lighting, Experimental),
+            (PollingRate, Ready),
+            (Lighting, Ready),
             (Battery, Ready),
             (Buttons, Pending),
         ],

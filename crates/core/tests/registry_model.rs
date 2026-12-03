@@ -41,8 +41,8 @@ fn status(kind: DeviceKind, f: Feature) -> Status {
 #[test]
 fn el_dpi_del_raton_esta_listo_y_sondeo_e_iluminacion_son_experimentales() {
     assert_eq!(status(DeviceKind::Mouse, Feature::Dpi), Status::Ready);
-    assert_eq!(status(DeviceKind::Mouse, Feature::Lighting), Status::Experimental);
-    assert_eq!(status(DeviceKind::Mouse, Feature::PollingRate), Status::Experimental);
+    assert_eq!(status(DeviceKind::Mouse, Feature::Lighting), Status::Ready);
+    assert_eq!(status(DeviceKind::Mouse, Feature::PollingRate), Status::Ready);
 }
 
 #[test]

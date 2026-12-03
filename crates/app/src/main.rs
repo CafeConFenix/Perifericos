@@ -656,13 +656,24 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Modo").color(theme::MUTED));
-            ui.add(egui::DragValue::new(&mut self.light_mode).range(0..=7));
+            for (mode, label) in [(0u8, "Fija"), (1, "Respiración"), (2, "Ciclo"), (4, "Apagada")] {
+                if ui.selectable_label(self.light_mode == mode, label).clicked() {
+                    self.light_mode = mode;
+                }
+            }
             ui.color_edit_button_srgb(&mut self.light_color);
             if ui.button("Aplicar luz").clicked() {
                 *action = Some(MouseAction::SetLight(path.clone()));
             }
-            ui.label(RichText::new("experimental · tu modo actual es el pulso").size(12.0).color(theme::WARN));
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Otro modo").size(12.0).color(theme::MUTED));
+            ui.add(egui::DragValue::new(&mut self.light_mode).range(0..=7));
+            ui.label(
+                RichText::new("los modos 3 y 5 el ratón los cambia solo a 2 y 4; 6 y 7 usan su propio azul")
+                    .size(12.0)
+                    .color(theme::MUTED),
+            );
         });
         ui.label(RichText::new("Etapas de DPI").color(theme::MUTED));
         let mut changed = false;
