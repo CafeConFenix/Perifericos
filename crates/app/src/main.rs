@@ -50,9 +50,16 @@ struct MouseInfo {
     light: Option<Lighting>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum LightEffect {
+    Fixed,
+    Breathing,
+    Cycle,
+}
+
 enum HeadsetAction {
     ApplySidetone(CString),
-    LightColor(CString),
+    LightColor(CString, LightEffect),
     LightOff(CString),
     Refresh(CString),
 }
@@ -77,6 +84,7 @@ struct App {
     headset_battery_mv: Option<u16>,
     sidetone: u8,
     headset_color: [u8; 3],
+    headset_effect: LightEffect,
     /// Texto del último volcado de diagnóstico.
     dump: String,
     /// Último volcado de cada dispositivo, para señalar qué bytes cambian entre dos.
@@ -137,6 +145,7 @@ fn main() -> eframe::Result {
                 headset_battery_mv: None,
                 sidetone: 0,
                 headset_color: [0x00, 0xE6, 0x76],
+                headset_effect: LightEffect::Fixed,
                 dump: String::new(),
                 last_mouse_dump: None,
                 last_keyboard_dump: None,
@@ -233,19 +242,21 @@ impl App {
         });
     }
 
-    fn apply_headset_light(&mut self, path: &CString, color: Option<[u8; 3]>) {
+    fn apply_headset_light(&mut self, path: &CString, color: Option<[u8; 3]>, effect: LightEffect) {
         let result = self.open_headset(path).and_then(|mut g| {
             for zone in 0..periferico_core::hidpp::LED_ZONES {
-                let sent = match color {
-                    Some([r, gr, b]) => g.set_light_color(zone, r, gr, b),
-                    None => g.set_light_off(zone),
+                let sent = match (color, effect) {
+                    (Some([r, gr, b]), LightEffect::Fixed) => g.set_light_color(zone, r, gr, b),
+                    (Some([r, gr, b]), LightEffect::Breathing) => g.set_light_breathing(zone, r, gr, b, 4000),
+                    (Some(_), LightEffect::Cycle) => g.set_light_cycle(zone, 5000),
+                    (None, _) => g.set_light_off(zone),
                 };
                 sent.map_err(|e| format!("zona {zone}: {e:?}"))?;
             }
             Ok(())
         });
         self.message = Some(match result {
-            Ok(()) if color.is_some() => (true, "Color enviado a las dos zonas; mira si cambian los cascos".to_string()),
+            Ok(()) if color.is_some() => (true, "Efecto enviado a las dos zonas; mira si cambian los cascos".to_string()),
             Ok(()) => (true, "Luces apagadas (orden enviada); mira si cambian los cascos".to_string()),
             Err(e) => (false, format!("No se pudieron cambiar las luces: {e}")),
         });
@@ -325,7 +336,9 @@ impl App {
         Ok((saved, mouse.read_dpi_stages().ok()))
     }
 
-    /// Escribe el sondeo y lo vuelve a leer; si no coincide, restaura el valor anterior.
+    /// Escribe el sondeo y lo lee de vuelta (con reintentos: justo tras escribir el ratón
+    /// puede tardar en contestar). Solo restaura el valor anterior si la lectura responde
+    /// y el valor es otro; si no se puede leer, no se toca nada. Se guarda al final.
     fn set_polling(&mut self, path: &CString, hz: u16) {
         let previous = self.mouse_polling;
         let result = (|| -> Result<Option<u16>, String> {
@@ -335,11 +348,22 @@ impl App {
             mouse.set_layout(self.mouse_layout);
             mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
             mouse.set_polling_hz(hz).map_err(|e| format!("{e:?}"))?;
-            let _ = mouse.save();
-            let read = mouse.read_polling_hz().ok();
-            if read != Some(hz) {
-                if let Some(old) = previous {
-                    let _ = mouse.set_polling_hz(old);
+            let mut read = None;
+            for _ in 0..6 {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                if let Ok(v) = mouse.read_polling_hz() {
+                    read = Some(v);
+                    break;
+                }
+            }
+            match read {
+                Some(v) if v != hz => {
+                    if let Some(old) = previous {
+                        let _ = mouse.set_polling_hz(old);
+                        let _ = mouse.save();
+                    }
+                }
+                _ => {
                     let _ = mouse.save();
                 }
             }
@@ -350,7 +374,11 @@ impl App {
                 self.mouse_polling = Some(r);
                 (true, format!("Sondeo a {hz} Hz verificado"))
             }
-            Ok(read) => (false, format!("El ratón no aceptó {hz} Hz (leído: {read:?}); se ha restaurado el valor anterior")),
+            Ok(Some(r)) => (false, format!("El ratón no aceptó {hz} Hz (leído: {r} Hz); se ha restaurado el valor anterior")),
+            Ok(None) => {
+                self.mouse_polling = Some(hz);
+                (true, format!("Sondeo enviado a {hz} Hz, pero el ratón no contestó a la comprobación; pulsa Actualizar para ver el valor real"))
+            }
             Err(e) => (false, e),
         });
     }
@@ -461,11 +489,11 @@ impl App {
         }
         match headset_action {
             Some(HeadsetAction::ApplySidetone(path)) => self.apply_sidetone(&path),
-            Some(HeadsetAction::LightColor(path)) => {
+            Some(HeadsetAction::LightColor(path, effect)) => {
                 let c = self.headset_color;
-                self.apply_headset_light(&path, Some(c));
+                self.apply_headset_light(&path, Some(c), effect);
             }
-            Some(HeadsetAction::LightOff(path)) => self.apply_headset_light(&path, None),
+            Some(HeadsetAction::LightOff(path)) => self.apply_headset_light(&path, None, LightEffect::Fixed),
             Some(HeadsetAction::Refresh(path)) => {
                 self.message = None;
                 self.read_headset(&path);
@@ -495,8 +523,13 @@ impl App {
         ui.label(RichText::new("Luces (2 zonas)").color(theme::MUTED));
         ui.horizontal(|ui| {
             ui.color_edit_button_srgb(&mut self.headset_color);
-            if ui.button("Color fijo").clicked() {
-                *action = Some(HeadsetAction::LightColor(path.clone()));
+            for (e, label) in [(LightEffect::Fixed, "Fijo"), (LightEffect::Breathing, "Respiración"), (LightEffect::Cycle, "Ciclo")] {
+                if ui.selectable_label(self.headset_effect == e, label).clicked() {
+                    self.headset_effect = e;
+                }
+            }
+            if ui.button("Aplicar").clicked() {
+                *action = Some(HeadsetAction::LightColor(path.clone(), self.headset_effect));
             }
             if ui.button("Apagar luces").clicked() {
                 *action = Some(HeadsetAction::LightOff(path.clone()));

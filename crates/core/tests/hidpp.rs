@@ -179,3 +179,24 @@ fn una_zona_de_luz_inexistente_no_toca_los_cascos() {
     assert_eq!(g.set_light_color(2, 1, 2, 3), Err(HidppError::InvalidZone(2)));
     assert!(g.transport().written.is_empty());
 }
+
+#[test]
+fn la_respiracion_lleva_color_periodo_y_brillo() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 3, &[])]);
+    g.set_light_breathing(0, 0x10, 0x20, 0x30, 4000).unwrap();
+    assert_eq!(
+        &g.transport().written[1][..13],
+        &[0x11, 0xFF, 0x04, 0x3A, 0, 0x0A, 0x10, 0x20, 0x30, 0x0F, 0xA0, 0x00, 100]
+    );
+}
+
+#[test]
+fn el_ciclo_de_color_lleva_periodo_y_brillo() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x04]), reply(0x04, 3, &[])]);
+    g.set_light_cycle(1, 5000).unwrap();
+    assert_eq!(
+        &g.transport().written[1][..13],
+        &[0x11, 0xFF, 0x04, 0x3A, 1, 0x03, 0, 0, 0, 0, 0, 0x13, 0x88]
+    );
+    assert_eq!(g.transport().written[1][13], 100);
+}

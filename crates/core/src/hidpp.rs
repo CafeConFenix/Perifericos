@@ -29,6 +29,9 @@ pub const LED_ZONES: u8 = 2;
 const LED_FN_SET_EFFECT: u8 = 3;
 const LED_EFFECT_OFF: u8 = 0;
 const LED_EFFECT_FIXED: u8 = 1;
+const LED_EFFECT_CYCLE: u8 = 3;
+const LED_EFFECT_BREATHING: u8 = 0x0A;
+const LED_BRIGHTNESS: u8 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HidppError {
@@ -176,6 +179,26 @@ impl<T: Transport> G733<T> {
             return Err(HidppError::InvalidZone(zone));
         }
         self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_FIXED, r, g, b, 0x00])?;
+        Ok(())
+    }
+
+    /// Respiración (efecto 0x0A). El orden de los parámetros sigue el estándar; sin verificar.
+    pub fn set_light_breathing(&mut self, zone: u8, r: u8, g: u8, b: u8, period_ms: u16) -> Result<(), HidppError> {
+        if zone >= LED_ZONES {
+            return Err(HidppError::InvalidZone(zone));
+        }
+        let p = period_ms.to_be_bytes();
+        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_BREATHING, r, g, b, p[0], p[1], 0x00, LED_BRIGHTNESS])?;
+        Ok(())
+    }
+
+    /// Ciclo de colores (efecto 3). Sin verificar.
+    pub fn set_light_cycle(&mut self, zone: u8, period_ms: u16) -> Result<(), HidppError> {
+        if zone >= LED_ZONES {
+            return Err(HidppError::InvalidZone(zone));
+        }
+        let p = period_ms.to_be_bytes();
+        self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_CYCLE, 0, 0, 0, 0, 0, p[0], p[1], LED_BRIGHTNESS])?;
         Ok(())
     }
 
