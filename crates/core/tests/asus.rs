@@ -167,3 +167,92 @@ fn la_consulta_en_bruto_tambien_exige_el_saludo() {
     let mut mouse = Gladius3::new(MockTransport::default());
     assert_eq!(mouse.raw_query(GET_LED, &[]), Err(AsusError::NotVerified));
 }
+
+// --- Bytes reales de un volcado del Gladius III (capturados por el usuario) ---
+
+fn padded(bytes: &[u8]) -> Vec<u8> {
+    let mut r = vec![0u8; FRAME_LEN];
+    r[..bytes.len()].copy_from_slice(bytes);
+    r
+}
+
+fn real_settings_dpi() -> Vec<u8> {
+    padded(&[
+        0x12, 0x04, 0x02, 0x00, 0x07, 0x00, 0x07, 0x00, 0x0F, 0x00, 0x0F, 0x00, 0x1F, 0x00, 0x1F,
+        0x00, 0x3F, 0x00, 0x3F, 0x00,
+    ])
+}
+
+fn real_settings_misc() -> Vec<u8> {
+    padded(&[
+        0x12, 0x04, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x03, 0x00, 0x02,
+        0x00,
+    ])
+}
+
+fn real_led() -> Vec<u8> {
+    padded(&[0x12, 0x03, 0x00, 0x00, 0x01, 0x32, 0xFF, 0x00, 0xFF, 0x00])
+}
+
+#[test]
+fn lee_las_cuatro_etapas_de_dpi_del_volcado_real() {
+    let mut mouse = verified_mouse(vec![real_settings_dpi()]);
+    assert_eq!(mouse.read_dpi_stages(), Ok([400, 800, 1600, 3200]));
+    assert_eq!(&mouse.transport().written[1][..3], &[0x12, 0x04, 0x02]);
+}
+
+#[test]
+fn las_etapas_de_dpi_con_respuesta_de_otro_comando_son_invalidas() {
+    let mut mouse = verified_mouse(vec![real_led()]);
+    assert_eq!(mouse.read_dpi_stages(), Err(AsusError::BadResponse));
+}
+
+#[test]
+fn las_etapas_de_dpi_fuera_de_rango_son_invalidas() {
+    let mut bad = real_settings_dpi();
+    bad[4] = 0xFF;
+    bad[5] = 0xFF;
+    let mut mouse = verified_mouse(vec![bad]);
+    assert_eq!(mouse.read_dpi_stages(), Err(AsusError::BadResponse));
+}
+
+#[test]
+fn el_sondeo_maximo_del_volcado_real_es_1000_hz() {
+    let mut mouse = verified_mouse(vec![real_settings_misc()]);
+    assert_eq!(mouse.read_polling_hz(), Ok(1000));
+    assert_eq!(&mouse.transport().written[1][..3], &[0x12, 0x04, 0x00]);
+}
+
+#[test]
+fn la_tabla_de_sondeo_sube_de_125_a_1000() {
+    for (value, hz) in [(0u8, 125u16), (1, 250), (2, 500), (3, 1000)] {
+        let mut reply = real_settings_misc();
+        reply[12] = value;
+        let mut mouse = verified_mouse(vec![reply]);
+        assert_eq!(mouse.read_polling_hz(), Ok(hz));
+    }
+}
+
+#[test]
+fn un_valor_de_sondeo_desconocido_es_invalido() {
+    let mut reply = real_settings_misc();
+    reply[12] = 9;
+    let mut mouse = verified_mouse(vec![reply]);
+    assert_eq!(mouse.read_polling_hz(), Err(AsusError::BadResponse));
+}
+
+#[test]
+fn la_luz_del_volcado_real_es_morada_en_modo_1() {
+    let mut mouse = verified_mouse(vec![real_led()]);
+    let led = mouse.read_lighting(1).unwrap();
+    assert_eq!((led.mode, led.level), (1, 0x32));
+    assert_eq!((led.r, led.g, led.b), (255, 0, 255));
+    assert_eq!(&mouse.transport().written[1][..3], &[0x12, 0x03, 1]);
+}
+
+#[test]
+fn solo_hay_tres_zonas_de_luz() {
+    let mut mouse = verified_mouse(vec![]);
+    assert_eq!(mouse.read_lighting(3), Err(AsusError::InvalidZone(3)));
+    assert_eq!(mouse.transport().written.len(), 1); // solo el saludo
+}

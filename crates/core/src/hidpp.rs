@@ -18,6 +18,9 @@ const MAX_READS: usize = 8;
 pub const FEATURE_ROOT: u16 = 0x0000;
 pub const FEATURE_SET: u16 = 0x0001;
 pub const BATTERY_VOLTAGE: u16 = 0x1001;
+/// Medición del ADC: es donde los G733 reales dan el voltaje (volcado: índice 8,
+/// el mismo de la captura `11 FF 08 0A`).
+pub const ADC_MEASUREMENT: u16 = 0x1F20;
 pub const SIDETONE: u16 = 0x8300;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +43,8 @@ impl From<TransportError> for HidppError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Battery {
     pub millivolts: u16,
-    pub charging: bool,
+    /// Byte de estado tal cual; su significado (carga, etc.) aún no está confirmado.
+    pub flags: u8,
 }
 
 pub fn request(feature_index: u8, function: u8, params: &[u8]) -> Vec<u8> {
@@ -77,11 +81,12 @@ pub struct G733<T: Transport> {
     transport: T,
     /// Índice de cada función en ESTE dispositivo (cambia de un modelo a otro).
     indices: HashMap<u16, u8>,
+    battery_index: Option<u8>,
 }
 
 impl<T: Transport> G733<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, indices: HashMap::new() }
+        Self { transport, indices: HashMap::new(), battery_index: None }
     }
 
     pub fn transport(&self) -> &T {
@@ -124,13 +129,31 @@ impl<T: Transport> G733<T> {
         Ok(i)
     }
 
+    /// Voltaje de la batería: primero por la medición ADC (la de los G733) y, si no
+    /// existe, por la función estándar de voltaje.
     pub fn battery(&mut self) -> Result<Battery, HidppError> {
-        let i = self.require(BATTERY_VOLTAGE)?;
-        let r = self.call(i, 0, &[])?;
+        let index = match self.battery_index {
+            Some(i) => i,
+            None => {
+                let i = match self.require(ADC_MEASUREMENT) {
+                    Ok(i) => i,
+                    Err(HidppError::NotSupported(_)) => self
+                        .require(BATTERY_VOLTAGE)
+                        .map_err(|e| match e {
+                            HidppError::NotSupported(_) => HidppError::NotSupported(ADC_MEASUREMENT),
+                            other => other,
+                        })?,
+                    Err(e) => return Err(e),
+                };
+                self.battery_index = Some(i);
+                i
+            }
+        };
+        let r = self.call(index, 0, &[])?;
         if r.len() < 7 {
             return Err(HidppError::BadResponse);
         }
-        Ok(Battery { millivolts: u16::from_be_bytes([r[4], r[5]]), charging: r[6] & 0x80 != 0 })
+        Ok(Battery { millivolts: u16::from_be_bytes([r[4], r[5]]), flags: r[6] })
     }
 
     pub fn sidetone(&mut self) -> Result<u8, HidppError> {

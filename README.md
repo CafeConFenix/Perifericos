@@ -8,22 +8,22 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 
 ## Estructura
 
-- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 48 tests.
+- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 60 tests.
 - `crates/app`: interfaz (egui, estilo oscuro con barra lateral y acento verde), bandeja, transporte HID (hidapi) y logo (`assets/icon.svg`).
 
 ## Estado
 
 | Dispositivo | Hecho | Falta |
 | --- | --- | --- |
-| Gladius III Wireless | Detección, DPI por etapas, etapa activa, guardar en el ratón, batería | Polling rate, iluminación y botones: se conocen los comandos de lectura, falta el formato de los datos |
-| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje y sidetone (HID++ 2.0, **experimental**) | Luces: sin documentación pública |
-| RK-M75 (`258A:0150`) | Detección | Protocolo completo: sin documentación pública |
+| Gladius III Wireless | Detección, DPI por etapas (se aplica y se vuelve a leer para verificar), etapa activa, guardar, batería. **Solo lectura:** frecuencia de sondeo e iluminación | Cambiar sondeo e iluminación; botones |
+| Logitech G733 (`046D:0AB5`) | Detección, batería por voltaje (función `0x1F20`) y sidetone (`0x8300`), **experimentales** | Luces (función `0x8070`, ya detectada) |
+| RK-M75 (`258A:0150`) | Detección, volcado de descriptores e informes de características | Protocolo de luces y teclas |
 
-Sin verificar con el hardware: guardar en el ratón, batería del ratón, y todo lo de los cascos. La bandeja tampoco se ha probado.
+Los datos del ratón se han decodificado a partir de un volcado real (los tests usan esos bytes). Sin verificar con el hardware: escribir ajustes, y todo lo de los cascos.
 
 ## Cómo descubrir lo que falta (sin Wireshark)
 
-En la pestaña **Prueba de hardware** hay tres botones de solo lectura: *Volcar ratón*, *Volcar cascos* y *Volcar teclado*. Muestran lo que responde cada dispositivo (y, en el teclado, qué informes acepta). Se copian con *Copiar volcado* y se usan para descifrar el formato de cada función.
+En la pestaña **Prueba de hardware** hay tres botones de solo lectura: *Volcar ratón*, *Volcar cascos* y *Volcar teclado*. Si repites un volcado después de cambiar UN ajuste en el programa oficial (Armoury Crate, G HUB, el programa de RK), la app añade al final los bytes que han cambiado, que es lo que identifica cada campo.
 
 ## Fuentes de los protocolos
 

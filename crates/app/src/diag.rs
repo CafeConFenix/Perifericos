@@ -1,29 +1,73 @@
 //! Volcados de diagnóstico, SOLO de lectura. Sirven para descubrir cómo se
-//! codifican las funciones que aún no están implementadas (polling, iluminación,
-//! luces de los cascos, teclado) sin tener que capturar tráfico USB.
+//! codifican las funciones que aún no están implementadas (luces, botones,
+//! teclado) sin tener que capturar tráfico USB. Si se repite un volcado tras
+//! cambiar un ajuste en el programa oficial, se muestran los bytes que cambian.
 
 use crate::hid::{HidTransport, RawIface};
 use hidapi::HidApi;
 use periferico_core::asus::{
     Gladius3, GET_BATTERY, GET_BUTTONS, GET_LED, GET_LIFT_OFF, GET_PROFILE, GET_SETTINGS,
 };
+use periferico_core::diag::bytes_diff;
 use periferico_core::hidpp::G733;
 use std::ffi::CStr;
 
 const KEYBOARD: (u16, u16) = (0x258A, 0x0150);
 
+/// Informes de características que declara el descriptor del teclado: (ID, bytes de datos).
+const KEYBOARD_FEATURE_REPORTS: [(u8, usize); 3] = [(0x05, 5), (0x0A, 7), (0x06, 1031)];
+
+const MAX_CHANGES_SHOWN: usize = 40;
+
+pub struct Dump {
+    pub text: String,
+    /// Respuestas completas, con un nombre estable para poder compararlas.
+    pub sections: Vec<(String, Vec<u8>)>,
+}
+
+impl Dump {
+    pub fn text(s: &str) -> Self {
+        Self { text: s.to_string(), sections: Vec::new() }
+    }
+
+    /// El texto del volcado seguido de los bytes que han cambiado respecto al anterior.
+    pub fn with_changes(&self, previous: Option<&Dump>) -> String {
+        let Some(previous) = previous else { return self.text.clone() };
+        let mut out = self.text.clone();
+        out += "\nCAMBIOS respecto al volcado anterior:\n";
+        let mut any = false;
+        for (name, bytes) in &self.sections {
+            let Some((_, before)) = previous.sections.iter().find(|(n, _)| n == name) else {
+                continue;
+            };
+            let diffs = bytes_diff(before, bytes);
+            for (i, a, b) in diffs.iter().take(MAX_CHANGES_SHOWN) {
+                any = true;
+                out += &format!("{name}: byte {i}: {a:02X} -> {b:02X}\n");
+            }
+            if diffs.len() > MAX_CHANGES_SHOWN {
+                out += &format!("{name}: ... y {} cambios más\n", diffs.len() - MAX_CHANGES_SHOWN);
+            }
+        }
+        if !any {
+            out += "ninguno\n";
+        }
+        out
+    }
+}
+
 fn hex(bytes: &[u8], max: usize) -> String {
     bytes.iter().take(max).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
 }
 
-pub fn mouse(api: &HidApi, path: &CStr) -> String {
+pub fn mouse(api: &HidApi, path: &CStr) -> Dump {
     let dev = match api.open_path(path) {
         Ok(d) => d,
-        Err(e) => return format!("No se pudo abrir el ratón: {e}"),
+        Err(e) => return Dump::text(&format!("No se pudo abrir el ratón: {e}")),
     };
     let mut mouse = Gladius3::new(HidTransport::unnumbered(dev));
     if let Err(e) = mouse.handshake() {
-        return format!("El ratón no respondió: {e:?}");
+        return Dump::text(&format!("El ratón no respondió: {e:?}"));
     }
     let queries: [(&str, u16, &[u8]); 11] = [
         ("perfil", GET_PROFILE, &[]),
@@ -38,23 +82,26 @@ pub fn mouse(api: &HidApi, path: &CStr) -> String {
         ("despegue", GET_LIFT_OFF, &[]),
         ("batería", GET_BATTERY, &[]),
     ];
-    let mut out = String::from("RATÓN (solo lectura)\n");
+    let mut dump = Dump::text("RATÓN (solo lectura)\n");
     for (name, code, params) in queries {
         match mouse.raw_query(code, params) {
-            Ok(r) => out += &format!("{name}: {}\n", hex(&r, 40)),
-            Err(e) => out += &format!("{name}: error {e:?}\n"),
+            Ok(r) => {
+                dump.text += &format!("{name}: {}\n", hex(&r, 40));
+                dump.sections.push((name.to_string(), r));
+            }
+            Err(e) => dump.text += &format!("{name}: error {e:?}\n"),
         }
     }
-    out
+    dump
 }
 
-pub fn headset(api: &HidApi, path: &CStr) -> String {
+pub fn headset(api: &HidApi, path: &CStr) -> Dump {
     let dev = match api.open_path(path) {
         Ok(d) => d,
-        Err(e) => return format!("No se pudo abrir los cascos: {e}"),
+        Err(e) => return Dump::text(&format!("No se pudo abrir los cascos: {e}")),
     };
     let mut g733 = G733::new(HidTransport::numbered(dev));
-    let mut out = String::from("CASCOS (solo lectura)\n");
+    let mut out = String::from("CASCOS (solo lectura; enciéndelos antes de volcar)\n");
     match g733.list_features() {
         Ok(list) => {
             for (index, id) in list {
@@ -64,40 +111,58 @@ pub fn headset(api: &HidApi, path: &CStr) -> String {
         Err(e) => out += &format!("no se pudo listar las funciones: {e:?}\n"),
     }
     match g733.battery() {
-        Ok(b) => out += &format!("batería: {} mV, cargando: {}\n", b.millivolts, b.charging),
+        Ok(b) => out += &format!("batería: {} mV, estado: {:#04X}\n", b.millivolts, b.flags),
         Err(e) => out += &format!("batería: error {e:?}\n"),
     }
     match g733.sidetone() {
         Ok(s) => out += &format!("sidetone: {s}\n"),
         Err(e) => out += &format!("sidetone: error {e:?}\n"),
     }
-    out
+    Dump::text(&out)
 }
 
-/// Descriptores de informe de cada interfaz del teclado: dicen qué informes
-/// (IDs, tamaños, tipos) acepta, que es lo que falta para descifrar su protocolo.
-pub fn keyboard(api: &HidApi, interfaces: &[RawIface]) -> String {
-    let mut out = String::from("TECLADO (descriptores de informe)\n");
+/// Descriptores de informe de cada interfaz del teclado y lectura de sus informes
+/// de características. Leer un informe de características no cambia nada en el
+/// teclado; se intentan los tres IDs que declaran sus descriptores y los que no
+/// pertenecen a esa interfaz simplemente fallan y se ignoran.
+pub fn keyboard(api: &HidApi, interfaces: &[RawIface]) -> Dump {
+    let mut dump = Dump::text("TECLADO (descriptores e informes de características)\n");
     let mut any = false;
     for iface in interfaces.iter().filter(|i| (i.vid, i.pid) == KEYBOARD) {
         any = true;
-        out += &format!(
-            "\ninterfaz {} · página {:#06X} · uso {:#06X}\n",
-            iface.interface, iface.usage_page, iface.usage
-        );
-        match api.open_path(&iface.path) {
-            Ok(dev) => {
-                let mut buf = [0u8; 4096];
-                match dev.get_report_descriptor(&mut buf) {
-                    Ok(n) => out += &format!("{}\n", hex(&buf[..n], 4096)),
-                    Err(e) => out += &format!("no se pudo leer el descriptor: {e}\n"),
-                }
+        let label = format!("interfaz {} · página {:#06X} · uso {:#06X}", iface.interface, iface.usage_page, iface.usage);
+        dump.text += &format!("\n{label}\n");
+        let dev = match api.open_path(&iface.path) {
+            Ok(d) => d,
+            Err(e) => {
+                dump.text += &format!("no se pudo abrir: {e}\n");
+                continue;
             }
-            Err(e) => out += &format!("no se pudo abrir: {e}\n"),
+        };
+        let mut descriptor = [0u8; 4096];
+        match dev.get_report_descriptor(&mut descriptor) {
+            Ok(n) => dump.text += &format!("descriptor: {}\n", hex(&descriptor[..n], 4096)),
+            Err(e) => dump.text += &format!("no se pudo leer el descriptor: {e}\n"),
+        }
+        for (id, len) in KEYBOARD_FEATURE_REPORTS {
+            let mut buf = vec![0u8; len + 1];
+            buf[0] = id;
+            if let Ok(n) = dev.get_feature_report(&mut buf) {
+                let data = buf[..n].to_vec();
+                let nonzero = data.iter().filter(|&&b| b != 0).count();
+                dump.text += &format!(
+                    "informe {id:#04X} ({n} bytes, {nonzero} distintos de cero): {}\n",
+                    hex(&data, 48)
+                );
+                dump.sections.push((
+                    format!("interfaz {} página {:#06X} informe {id:#04X}", iface.interface, iface.usage_page),
+                    data,
+                ));
+            }
         }
     }
     if !any {
-        out += "No se detecta el teclado.\n";
+        dump.text += "No se detecta el teclado.\n";
     }
-    out
+    dump
 }

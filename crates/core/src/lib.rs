@@ -2,6 +2,7 @@
 
 pub mod asus;
 pub mod config;
+pub mod diag;
 pub mod hidpp;
 pub mod model;
 pub mod registry;

@@ -8,7 +8,7 @@ mod tray;
 
 use eframe::egui::{self, RichText};
 use hidapi::HidApi;
-use periferico_core::asus::{Gladius3, DPI_MAX, DPI_MIN, DPI_STEP};
+use periferico_core::asus::{Gladius3, Lighting, DPI_MAX, DPI_MIN, DPI_STEP};
 use periferico_core::config::Config;
 use periferico_core::hidpp::{voltage_to_percent, G733};
 use periferico_core::model::{features, Feature, Status};
@@ -40,6 +40,15 @@ enum MouseAction {
     Refresh(CString),
 }
 
+/// Lo que se lee del ratón de una vez (cada dato puede faltar por separado).
+struct MouseInfo {
+    battery: Option<u8>,
+    stage: Option<u8>,
+    dpi: Option<[u32; 4]>,
+    polling: Option<u16>,
+    light: Option<Lighting>,
+}
+
 enum HeadsetAction {
     ApplySidetone(CString),
     Refresh(CString),
@@ -57,12 +66,16 @@ struct App {
     logo: egui::TextureHandle,
     mouse_seen: bool,
     mouse_battery: Option<u8>,
+    mouse_polling: Option<u16>,
+    mouse_light: Option<Lighting>,
     headset_seen: bool,
-    /// (milivoltios, cargando)
-    headset_battery: Option<(u16, bool)>,
+    headset_battery_mv: Option<u16>,
     sidetone: u8,
     /// Texto del último volcado de diagnóstico.
     dump: String,
+    /// Último volcado de cada dispositivo, para señalar qué bytes cambian entre dos.
+    last_mouse_dump: Option<diag::Dump>,
+    last_keyboard_dump: Option<diag::Dump>,
     /// Debe seguir vivo mientras la app esté abierta o el icono desaparece.
     tray: Option<tray_icon::TrayIcon>,
 }
@@ -111,10 +124,14 @@ fn main() -> eframe::Result {
                 logo,
                 mouse_seen: false,
                 mouse_battery: None,
+                mouse_polling: None,
+                mouse_light: None,
                 headset_seen: false,
-                headset_battery: None,
+                headset_battery_mv: None,
                 sidetone: 0,
                 dump: String::new(),
+                last_mouse_dump: None,
+                last_keyboard_dump: None,
                 tray: tray::build(cc.egui_ctx.clone()),
             }))
         }),
@@ -148,6 +165,8 @@ impl App {
             None => {
                 self.mouse_seen = false;
                 self.mouse_battery = None;
+                self.mouse_polling = None;
+                self.mouse_light = None;
             }
             _ => {}
         }
@@ -166,7 +185,7 @@ impl App {
             }
             None => {
                 self.headset_seen = false;
-                self.headset_battery = None;
+                self.headset_battery_mv = None;
             }
             _ => {}
         }
@@ -180,12 +199,12 @@ impl App {
 
     fn read_headset(&mut self, path: &CString) {
         let result = self.open_headset(path).map(|mut g| {
-            let battery = g.battery().ok().map(|b| (b.millivolts, b.charging));
+            let battery = g.battery().ok().map(|b| b.millivolts);
             (battery, g.sidetone().ok())
         });
         match result {
             Ok((battery, sidetone)) => {
-                self.headset_battery = battery;
+                self.headset_battery_mv = battery;
                 if let Some(s) = sidetone {
                     self.sidetone = s;
                 }
@@ -207,26 +226,39 @@ impl App {
     }
 
     fn read_mouse(&mut self, path: &CString) {
-        let result = (|| -> Result<(Option<u8>, Option<u8>), String> {
+        let result = (|| -> Result<MouseInfo, String> {
             let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
             let dev = api.open_path(path).map_err(|e| e.to_string())?;
             let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
             mouse.handshake().map_err(|e| format!("el ratón no respondió ({e:?})"))?;
-            Ok((mouse.read_battery().ok(), mouse.read_active_stage().ok()))
+            Ok(MouseInfo {
+                battery: mouse.read_battery().ok(),
+                stage: mouse.read_active_stage().ok(),
+                dpi: mouse.read_dpi_stages().ok(),
+                polling: mouse.read_polling_hz().ok(),
+                light: mouse.read_lighting(0).ok(),
+            })
         })();
         match result {
-            Ok((battery, stage)) => {
-                self.mouse_battery = battery;
-                if let Some(s) = stage {
+            Ok(info) => {
+                self.mouse_battery = info.battery;
+                self.mouse_polling = info.polling;
+                self.mouse_light = info.light;
+                // El ratón guarda sus ajustes: lo que dice él manda sobre lo guardado aquí.
+                if let Some(s) = info.stage {
                     self.cfg.active_stage = s;
                 }
+                if let Some(d) = info.dpi {
+                    self.cfg.dpi_stages = d;
+                }
+                self.save();
             }
             Err(e) => self.message = Some((false, format!("No se pudo leer el ratón: {e}"))),
         }
     }
 
     fn apply_mouse(&mut self, path: &CString) {
-        let result = (|| -> Result<bool, String> {
+        let result = (|| -> Result<(bool, Option<[u32; 4]>), String> {
             let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
             let dev = api.open_path(path).map_err(|e| e.to_string())?;
             let mut mouse = Gladius3::new(hid::HidTransport::unnumbered(dev));
@@ -235,11 +267,18 @@ impl App {
                 mouse.set_dpi_stage(i as u8, *dpi).map_err(|e| format!("{e:?}"))?;
             }
             mouse.set_active_stage(self.cfg.active_stage).map_err(|e| format!("{e:?}"))?;
-            Ok(mouse.save().is_ok())
+            let saved = mouse.save().is_ok();
+            // Se vuelve a leer del ratón para comprobar que hizo caso.
+            Ok((saved, mouse.read_dpi_stages().ok()))
         })();
+        let wanted = self.cfg.dpi_stages;
         self.message = Some(match result {
-            Ok(true) => (true, "DPI aplicados y guardados en el ratón".to_string()),
-            Ok(false) => (true, "DPI aplicados, pero no se pudieron guardar en el ratón".to_string()),
+            Ok((saved, Some(read))) if read == wanted => {
+                let tail = if saved { " y guardados en el ratón" } else { " (no se pudieron guardar en el ratón)" };
+                (true, format!("DPI aplicados y verificados{tail}"))
+            }
+            Ok((_, Some(read))) => (false, format!("El ratón informa de {read:?} en vez de {wanted:?}")),
+            Ok((_, None)) => (true, "DPI enviados, pero no se pudo comprobar lo que el ratón guardó".to_string()),
             Err(e) => (false, e),
         });
         self.save();
@@ -320,7 +359,7 @@ impl App {
                 ui.add_space(4.0);
                 for (feature, status) in features(kind) {
                     let shown_above = match kind {
-                        DeviceKind::Mouse => matches!(feature, Feature::Dpi | Feature::Battery),
+                        DeviceKind::Mouse => matches!(feature, Feature::Dpi | Feature::Battery | Feature::PollingRate | Feature::Lighting),
                         DeviceKind::Headset => matches!(feature, Feature::Battery | Feature::Sidetone),
                         DeviceKind::Keyboard => false,
                     };
@@ -360,12 +399,9 @@ impl App {
 
     fn headset_controls(&mut self, ui: &mut egui::Ui, path: &CString, action: &mut Option<HeadsetAction>) {
         ui.horizontal(|ui| {
-            let battery = match self.headset_battery {
-                Some((mv, charging)) => {
-                    let suffix = if charging { ", cargando" } else { "" };
-                    format!("Batería: ~{} % ({mv} mV{suffix})", voltage_to_percent(mv))
-                }
-                None => "Batería: sin datos".to_string(),
+            let battery = match self.headset_battery_mv {
+                Some(mv) => format!("Batería: ~{} % ({mv} mV)", voltage_to_percent(mv)),
+                None => "Batería: sin datos (¿cascos encendidos?)".to_string(),
             };
             ui.label(RichText::new(battery).color(theme::MUTED));
             if ui.small_button("Actualizar").clicked() {
@@ -392,6 +428,29 @@ impl App {
             if ui.small_button("Actualizar").clicked() {
                 *action = Some(MouseAction::Refresh(path.clone()));
             }
+        });
+        ui.horizontal(|ui| {
+            let polling = match self.mouse_polling {
+                Some(hz) => format!("Frecuencia de sondeo: {hz} Hz"),
+                None => "Frecuencia de sondeo: sin datos".to_string(),
+            };
+            ui.label(RichText::new(polling).color(theme::MUTED));
+            ui.label(RichText::new("solo lectura").size(12.0).color(theme::WARN));
+        });
+        ui.horizontal(|ui| {
+            match self.mouse_light {
+                Some(l) => {
+                    ui.label(RichText::new("■").size(18.0).color(egui::Color32::from_rgb(l.r, l.g, l.b)));
+                    ui.label(
+                        RichText::new(format!("Iluminación: modo {}, color #{:02X}{:02X}{:02X}", l.mode, l.r, l.g, l.b))
+                            .color(theme::MUTED),
+                    );
+                }
+                None => {
+                    ui.label(RichText::new("Iluminación: sin datos").color(theme::MUTED));
+                }
+            }
+            ui.label(RichText::new("solo lectura").size(12.0).color(theme::WARN));
         });
         ui.label(RichText::new("Etapas de DPI").color(theme::MUTED));
         let mut changed = false;
@@ -424,26 +483,30 @@ impl App {
                 self.rescan();
             }
             if ui.button("Volcar ratón").clicked() {
-                self.dump = match (&self.api, self.mouse_path()) {
+                let new = match (&self.api, self.mouse_path()) {
                     (Some(api), Some(path)) => diag::mouse(api, &path),
-                    _ => "No se detecta el ratón.".to_string(),
+                    _ => diag::Dump::text("No se detecta el ratón."),
                 };
+                self.dump = new.with_changes(self.last_mouse_dump.as_ref());
+                self.last_mouse_dump = Some(new);
             }
             if ui.button("Volcar cascos").clicked() {
                 self.dump = match (&self.api, self.headset_path()) {
-                    (Some(api), Some(path)) => diag::headset(api, &path),
+                    (Some(api), Some(path)) => diag::headset(api, &path).text,
                     _ => "No se detectan los cascos.".to_string(),
                 };
             }
             if ui.button("Volcar teclado").clicked() {
-                self.dump = match &self.api {
+                let new = match &self.api {
                     Some(api) => diag::keyboard(api, &self.scan.raw),
-                    None => "No se puede acceder a los dispositivos HID.".to_string(),
+                    None => diag::Dump::text("No se puede acceder a los dispositivos HID."),
                 };
+                self.dump = new.with_changes(self.last_keyboard_dump.as_ref());
+                self.last_keyboard_dump = Some(new);
             }
         });
         if !self.dump.is_empty() {
-            ui.label(RichText::new("Volcado (solo lectura). Cópialo y pégalo en el chat.").color(theme::MUTED));
+            ui.label(RichText::new("Volcado (solo lectura). Si lo repites tras cambiar un ajuste en el programa oficial, abajo salen los bytes que cambian.").color(theme::MUTED));
             ui.add(
                 egui::TextEdit::multiline(&mut self.dump.as_str())
                     .font(egui::TextStyle::Monospace)

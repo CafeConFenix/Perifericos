@@ -24,11 +24,29 @@ pub const DPI_MIN: u32 = 100;
 pub const DPI_MAX: u32 = 36_000;
 pub const DPI_STEP: u32 = 50;
 pub const MAX_STAGES: u8 = 4;
+/// Zonas de luz del ratón (logo, rueda y base, según los volcados).
+pub const LED_ZONES: u8 = 3;
+
+/// Frecuencias de sondeo según el byte 12 de GET_SETTINGS(0). Verificado solo el
+/// extremo: con el sondeo al máximo el ratón devuelve 3.
+const POLLING_HZ: [u16; 4] = [125, 250, 500, 1000];
+
+/// Lectura de una zona de luz. El color (bytes 6-8) coincide con lo visto en el
+/// ratón (morado = FF 00 FF); `mode` y `level` se interpretan sin confirmar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lighting {
+    pub mode: u8,
+    pub level: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AsusError {
     InvalidDpi(u32),
     InvalidStage(u8),
+    InvalidZone(u8),
     /// Se intentó escribir antes de que el ratón respondiera al saludo.
     NotVerified,
     /// El ratón respondió, pero no con lo esperado.
@@ -108,7 +126,7 @@ impl<T: Transport> Gladius3<T> {
 
     /// Porcentaje de batería: byte 4 de la respuesta a GET_BATTERY.
     pub fn read_battery(&mut self) -> Result<u8, AsusError> {
-        let reply = self.query(GET_BATTERY)?;
+        let reply = self.query(GET_BATTERY, &[])?;
         match reply.get(4) {
             Some(&p) if p <= 100 => Ok(p),
             _ => Err(AsusError::BadResponse),
@@ -117,9 +135,46 @@ impl<T: Transport> Gladius3<T> {
 
     /// Etapa de DPI activa (0-3): byte 11 de la respuesta a GET_PROFILE, con base 1.
     pub fn read_active_stage(&mut self) -> Result<u8, AsusError> {
-        let reply = self.query(GET_PROFILE)?;
+        let reply = self.query(GET_PROFILE, &[])?;
         match reply.get(11) {
             Some(&b) if (1..=MAX_STAGES).contains(&b) => Ok(b - 1),
+            _ => Err(AsusError::BadResponse),
+        }
+    }
+
+    /// DPI de las 4 etapas: GET_SETTINGS(2) devuelve pares X/Y (u16 LE) desde el byte 4.
+    pub fn read_dpi_stages(&mut self) -> Result<[u32; 4], AsusError> {
+        let reply = self.query(GET_SETTINGS, &[2])?;
+        let mut stages = [0u32; 4];
+        for (i, stage) in stages.iter_mut().enumerate() {
+            let at = 4 + i * 4;
+            let bytes = reply.get(at..at + 2).ok_or(AsusError::BadResponse)?;
+            let dpi = register_to_dpi(u16::from_le_bytes([bytes[0], bytes[1]]));
+            if !(DPI_MIN..=DPI_MAX).contains(&dpi) {
+                return Err(AsusError::BadResponse);
+            }
+            *stage = dpi;
+        }
+        Ok(stages)
+    }
+
+    /// Frecuencia de sondeo en Hz: byte 12 de GET_SETTINGS(0).
+    pub fn read_polling_hz(&mut self) -> Result<u16, AsusError> {
+        let reply = self.query(GET_SETTINGS, &[0])?;
+        reply
+            .get(12)
+            .and_then(|&v| POLLING_HZ.get(v as usize))
+            .copied()
+            .ok_or(AsusError::BadResponse)
+    }
+
+    pub fn read_lighting(&mut self, zone: u8) -> Result<Lighting, AsusError> {
+        if zone >= LED_ZONES {
+            return Err(AsusError::InvalidZone(zone));
+        }
+        let reply = self.query(GET_LED, &[zone])?;
+        match reply.get(4..9) {
+            Some(&[mode, level, r, g, b]) => Ok(Lighting { mode, level, r, g, b }),
             _ => Err(AsusError::BadResponse),
         }
     }
@@ -139,8 +194,8 @@ impl<T: Transport> Gladius3<T> {
     }
 
     /// Envía una consulta y devuelve la respuesta si repite el código.
-    fn query(&mut self, code: u16) -> Result<Vec<u8>, AsusError> {
-        let reply = self.raw_query(code, &[])?;
+    fn query(&mut self, code: u16, params: &[u8]) -> Result<Vec<u8>, AsusError> {
+        let reply = self.raw_query(code, params)?;
         if reply.len() >= 2 && reply[..2] == code.to_le_bytes() {
             Ok(reply)
         } else {

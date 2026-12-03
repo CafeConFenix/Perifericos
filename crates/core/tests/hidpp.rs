@@ -69,22 +69,34 @@ fn sin_respuesta_valida_tras_varias_lecturas_falla() {
 }
 
 #[test]
-fn lee_el_voltaje_y_si_esta_cargando() {
+fn lee_el_voltaje_por_la_funcion_adc_y_guarda_los_flags() {
+    // En los G733 reales la batería está en 0x1F20 (índice 8), como en la captura.
     let mut g = headset(vec![
         reply(0x00, 0, &[0x08]),
         reply(0x08, 0, &[0x0F, 0xA0, 0x00]), // 4000 mV
-        reply(0x08, 0, &[0x0F, 0xA0, 0x80]), // 4000 mV cargando
+        reply(0x08, 0, &[0x0F, 0xA0, 0x03]), // 4000 mV con otro estado
     ]);
-    assert_eq!(g.battery(), Ok(Battery { millivolts: 4000, charging: false }));
+    assert_eq!(g.battery(), Ok(Battery { millivolts: 4000, flags: 0x00 }));
     // El índice queda en caché: la segunda lectura no vuelve a preguntar a la raíz.
-    assert_eq!(g.battery(), Ok(Battery { millivolts: 4000, charging: true }));
+    assert_eq!(g.battery(), Ok(Battery { millivolts: 4000, flags: 0x03 }));
     assert_eq!(g.transport().written.len(), 3);
+    assert_eq!(&g.transport().written[0][4..6], &[0x1F, 0x20]);
+}
+
+#[test]
+fn si_no_hay_adc_prueba_la_funcion_de_voltaje_estandar() {
+    let mut g = headset(vec![
+        reply(0x00, 0, &[0x00]),               // sin 0x1F20
+        reply(0x00, 0, &[0x09]),               // 0x1001 en el índice 9
+        reply(0x09, 0, &[0x0E, 0xD8, 0x00]),   // 3800 mV
+    ]);
+    assert_eq!(g.battery(), Ok(Battery { millivolts: 3800, flags: 0 }));
 }
 
 #[test]
 fn si_la_bateria_no_existe_lo_dice() {
-    let mut g = headset(vec![reply(0x00, 0, &[0x00])]);
-    assert_eq!(g.battery(), Err(HidppError::NotSupported(BATTERY_VOLTAGE)));
+    let mut g = headset(vec![reply(0x00, 0, &[0x00]), reply(0x00, 0, &[0x00])]);
+    assert_eq!(g.battery(), Err(HidppError::NotSupported(ADC_MEASUREMENT)));
 }
 
 #[test]
