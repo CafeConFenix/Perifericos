@@ -76,3 +76,9 @@ fn bateria_y_sidetone_de_los_cascos_son_experimentales() {
     assert_eq!(status(DeviceKind::Headset, Feature::Sidetone), Status::Experimental);
     assert_eq!(status(DeviceKind::Headset, Feature::Lighting), Status::Pending);
 }
+
+#[test]
+fn el_teclado_gaming_kb_258a_01ac_se_reconoce_como_teclado() {
+    let k = identify(0x258A, 0x01AC).unwrap();
+    assert_eq!(k.kind, DeviceKind::Keyboard);
+}

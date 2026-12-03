@@ -12,7 +12,7 @@ use periferico_core::diag::bytes_diff;
 use periferico_core::hidpp::G733;
 use std::ffi::CStr;
 
-const KEYBOARD: (u16, u16) = (0x258A, 0x0150);
+const KEYBOARDS: [(u16, u16); 2] = [(0x258A, 0x0150), (0x258A, 0x01AC)];
 
 /// Informes de características que declara el descriptor del teclado: (ID, bytes de datos).
 const KEYBOARD_FEATURE_REPORTS: [(u8, usize); 3] = [(0x05, 5), (0x0A, 7), (0x06, 1031)];
@@ -155,7 +155,7 @@ pub fn headset(api: &HidApi, path: &CStr) -> Dump {
 pub fn keyboard(api: &HidApi, interfaces: &[RawIface]) -> Dump {
     let mut dump = Dump::text("TECLADO (descriptores e informes de características)\n");
     let mut any = false;
-    for iface in interfaces.iter().filter(|i| (i.vid, i.pid) == KEYBOARD) {
+    for iface in interfaces.iter().filter(|i| KEYBOARDS.contains(&(i.vid, i.pid))) {
         any = true;
         let label = format!("interfaz {} · página {:#06X} · uso {:#06X}", iface.interface, iface.usage_page, iface.usage);
         dump.text += &format!("\n{label}\n");

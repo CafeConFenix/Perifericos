@@ -28,6 +28,9 @@ pub const G733_PIDS: [u16; 3] = [0x0AB5, 0x0AB6, 0x0AFE];
 /// RK-M75: visto en la pestaña de prueba; desaparece al desconectar el teclado.
 pub const SINOWEALTH_VID: u16 = 0x258A;
 pub const RK_M75_PID: u16 = 0x0150;
+/// "Gaming KB": aparece al conectar el cable y desaparece al quitarlo; puede ser el
+/// M75 por cable (sin confirmar).
+pub const GAMING_KB_PID: u16 = 0x01AC;
 
 pub fn identify(vid: u16, pid: u16) -> Option<DeviceId> {
     if vid == ASUS_VID && GLADIUS3_PIDS.contains(&pid) {
@@ -48,6 +51,13 @@ pub fn identify(vid: u16, pid: u16) -> Option<DeviceId> {
         return Some(DeviceId {
             kind: DeviceKind::Keyboard,
             name: "Royal Kludge RK-M75",
+            control_usage_page: None,
+        });
+    }
+    if vid == SINOWEALTH_VID && pid == GAMING_KB_PID {
+        return Some(DeviceId {
+            kind: DeviceKind::Keyboard,
+            name: "Teclado Gaming KB (¿RK-M75 por cable?)",
             control_usage_page: None,
         });
     }
