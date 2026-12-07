@@ -334,7 +334,9 @@ fn los_tres_clics_principales_tienen_nombre_y_el_resto_se_muestra_con_su_codigo(
     assert_eq!(button_name(0xF0), "Clic izquierdo");
     assert_eq!(button_name(0xF1), "Clic derecho");
     assert_eq!(button_name(0xF2), "Clic de la rueda");
-    assert_eq!(button_name(0xE4), "Función 0xE4");
+    assert_eq!(button_name(0xE4), "Atrás (probable)");
+    assert_eq!(button_name(0xE6), "Botón DPI (probable)");
+    assert_eq!(button_name(0x99), "Función 0x99");
 }
 
 #[test]

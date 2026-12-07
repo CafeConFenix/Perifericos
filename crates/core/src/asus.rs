@@ -51,13 +51,19 @@ pub struct ButtonBinding {
     pub kind: u8,
 }
 
-/// Nombre de una función de botón. Solo los tres clics principales están confirmados
-/// por nombre; del resto solo se conoce el código.
+/// Nombre de una función de botón. Los tres clics principales son seguros; el resto son
+/// los nombres más probables según el orden de la guía del ratón y proyectos de terceros,
+/// sin confirmar en el ratón real.
 pub fn button_name(code: u8) -> String {
     match code {
         0xF0 => "Clic izquierdo".to_string(),
         0xF1 => "Clic derecho".to_string(),
         0xF2 => "Clic de la rueda".to_string(),
+        0xE4 => "Atrás (probable)".to_string(),
+        0xE5 => "Adelante (probable)".to_string(),
+        0xE6 => "Botón DPI (probable)".to_string(),
+        0xE8 => "Rueda arriba (probable)".to_string(),
+        0xE9 => "Rueda abajo (probable)".to_string(),
         other => format!("Función {other:#04X}"),
     }
 }
