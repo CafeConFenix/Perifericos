@@ -7,9 +7,13 @@
 //! el total de los bytes anteriores módulo 256. Para leer se envía `13 44 01 ...` y el
 //! teclado contesta con los 10 paquetes; para escribir se envían los 10 con la orden 0x04.
 //!
+//! Al escribir, el teclado devuelve cada paquete idéntico (eco) unos 10 ms después y el
+//! programa de RK espera ese eco y unos 25 ms antes de mandar el siguiente.
+//!
 //! De la configuración solo se conoce el byte 10: modo de luz (0 apagada, 2 respiración).
 
 use crate::transport::{Transport, TransportError};
+use std::time::Duration;
 
 pub const REPORT_ID: u8 = 0x13;
 pub const CMD_WRITE: u8 = 0x04;
@@ -74,11 +78,18 @@ pub fn config_to_pages(config: &[u8]) -> Vec<Vec<u8>> {
 
 pub struct Keyboard<T: Transport> {
     transport: T,
+    /// Pausa entre páginas al escribir (el programa de RK espera unos 25 ms).
+    page_delay: Duration,
 }
 
 impl<T: Transport> Keyboard<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self { transport, page_delay: Duration::from_millis(15) }
+    }
+
+    pub fn page_delay(mut self, delay: Duration) -> Self {
+        self.page_delay = delay;
+        self
     }
 
     pub fn transport(&self) -> &T {
@@ -121,8 +132,23 @@ impl<T: Transport> Keyboard<T> {
         }
         for page in config_to_pages(config) {
             self.transport.write(&page)?;
+            self.wait_echo(&page)?;
+            if !self.page_delay.is_zero() {
+                std::thread::sleep(self.page_delay);
+            }
         }
         Ok(())
+    }
+
+    /// El teclado devuelve cada página escrita tal cual; hasta que no llega no se
+    /// envía la siguiente. Ignora cualquier otro informe.
+    fn wait_echo(&mut self, page: &[u8]) -> Result<(), RkError> {
+        for _ in 0..MAX_READS {
+            if self.transport.read()? == page {
+                return Ok(());
+            }
+        }
+        Err(RkError::BadResponse)
     }
 
     /// Lee la configuración, cambia solo el modo de luz, la escribe y la vuelve a leer.

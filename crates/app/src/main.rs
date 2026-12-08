@@ -4,6 +4,7 @@ mod autostart;
 mod diag;
 mod hid;
 mod theme;
+mod updater;
 mod tray;
 
 use eframe::egui::{self, RichText};
@@ -100,6 +101,8 @@ struct App {
     headset_effect: LightEffect,
     headset_eq: Option<Equalizer>,
     kb_config: Option<Vec<u8>>,
+    update: updater::UpdateState,
+    update_rx: Option<std::sync::mpsc::Receiver<updater::UpdateMsg>>,
     kb_mode: u8,
     eq_gains: Vec<i8>,
     /// Texto del último volcado de diagnóstico.
@@ -141,6 +144,12 @@ fn main() -> eframe::Result {
                 egui::ColorImage::from_rgba_unmultiplied([ICON_SIZE as usize; 2], ICON_RGBA),
                 egui::TextureOptions::LINEAR,
             );
+            updater::cleanup();
+            let (update, update_rx) = if updater::configured() {
+                (updater::UpdateState::Checking, Some(updater::spawn_check(cc.egui_ctx.clone(), version())))
+            } else {
+                (updater::UpdateState::Idle, None)
+            };
             let mut api = None;
             let scan = hid::scan(&mut api);
             Ok(Box::new(App {
@@ -168,6 +177,8 @@ fn main() -> eframe::Result {
                 headset_effect: LightEffect::Fixed,
                 headset_eq: None,
                 kb_config: None,
+                update,
+                update_rx,
                 kb_mode: 2,
                 eq_gains: Vec::new(),
                 dump: String::new(),
@@ -503,6 +514,64 @@ impl App {
         });
     }
 
+    fn poll_update(&mut self) {
+        let Some(rx) = &self.update_rx else { return };
+        let Ok(msg) = rx.try_recv() else { return };
+        self.update_rx = None;
+        match msg {
+            updater::UpdateMsg::Checked(Ok(Some(tag))) => self.update = updater::UpdateState::Available(tag),
+            updater::UpdateMsg::Checked(Ok(None)) => self.update = updater::UpdateState::UpToDate,
+            updater::UpdateMsg::Checked(Err(e)) => self.update = updater::UpdateState::Error(e),
+            // La versión nueva ya está en marcha: esta se cierra del todo (también la bandeja).
+            updater::UpdateMsg::Installed(Ok(())) => std::process::exit(0),
+            updater::UpdateMsg::Installed(Err(e)) => self.update = updater::UpdateState::Error(e),
+        }
+    }
+
+    fn update_ui(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(14.0);
+        match &self.update {
+            updater::UpdateState::Checking => {
+                ui.label(RichText::new("Buscando actualizaciones...").size(12.0).color(theme::MUTED));
+            }
+            updater::UpdateState::Installing => {
+                ui.label(RichText::new("Descargando e instalando...").size(12.0).color(theme::MUTED));
+            }
+            updater::UpdateState::UpToDate => {
+                ui.label(RichText::new("Estás en la última versión").size(12.0).color(theme::ACCENT));
+            }
+            updater::UpdateState::Available(tag) => {
+                ui.label(RichText::new(format!("Nueva versión {tag}")).size(12.0).color(theme::ACCENT));
+            }
+            updater::UpdateState::Error(e) => {
+                ui.label(RichText::new(e.as_str()).size(11.0).color(theme::WARN));
+            }
+            updater::UpdateState::Idle => {
+                if !updater::configured() {
+                    ui.label(RichText::new("Actualización automática no disponible en esta compilación").size(11.0).color(theme::MUTED));
+                }
+            }
+        }
+        if !updater::configured() || self.update_rx.is_some() {
+            return;
+        }
+        let available = matches!(self.update, updater::UpdateState::Available(_));
+        let label = if available { "Actualizar ahora" } else { "Buscar actualizaciones" };
+        let button = egui::Button::new(RichText::new(label).size(13.0).strong())
+            .fill(if available { theme::ACCENT } else { theme::ITEM_ACTIVE })
+            .min_size(egui::vec2(ui.available_width(), 30.0));
+        if ui.add(button).clicked() {
+            let ctx = ui.ctx().clone();
+            if available {
+                self.update = updater::UpdateState::Installing;
+                self.update_rx = Some(updater::spawn_install(ctx));
+            } else {
+                self.update = updater::UpdateState::Checking;
+                self.update_rx = Some(updater::spawn_check(ctx, version()));
+            }
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -528,6 +597,7 @@ impl App {
                 self.page = page;
             }
         }
+        self.update_ui(ui);
     }
 
     fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
@@ -1031,6 +1101,7 @@ impl eframe::App for App {
         }
         self.sync_mouse();
         self.sync_headset();
+        self.poll_update();
         ctx.request_repaint_after(SCAN_EVERY);
 
         egui::SidePanel::left("nav")

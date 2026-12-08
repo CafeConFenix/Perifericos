@@ -8,7 +8,7 @@ Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build
 
 ## Estructura
 
-- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 97 tests.
+- `crates/core`: protocolos, registro de dispositivos y configuración. Sin dependencias; 109 tests.
 - `crates/app`: interfaz (egui, estilo oscuro con barra lateral y acento verde), bandeja, transporte HID (hidapi) y logo (`assets/icon.svg`).
 
 ## Estado
@@ -36,3 +36,11 @@ Lista las interfaces HID que ve Windows con VID:PID, página de uso e interfaz.
 ## Teclado RK-M75
 
 El protocolo sale de una captura real del programa oficial (USBPcap): informes de 20 bytes con ID `0x13` por la interfaz FF02 (uso 2). La configuración son 128 bytes en 10 paquetes con suma de comprobación; ver `crates/core/src/rk.rs`. Para descubrir qué byte es cada ajuste: en *Prueba de hardware* pulsa *Volcar teclado*, cambia UN ajuste en el programa de RK y vuelve a volcar; la sección CAMBIOS muestra el byte.
+
+## Actualizar sin descargar el exe
+
+Abajo del menú lateral hay un botón **Buscar actualizaciones**. Al subir a GitHub una versión nueva
+(el workflow crea la release solo), pulsa ese botón: si hay una versión más nueva cambia a
+**Actualizar ahora**, descarga `Perifericos.exe`, lo sustituye y se reinicia. El repositorio debe ser
+**público** (si es privado, GitHub no deja descargar sin credenciales). La primera vez que uses esta
+función tienes que instalar a mano la versión que la incluye.

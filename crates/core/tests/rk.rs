@@ -1,6 +1,7 @@
 use periferico_core::registry::identify;
 use periferico_core::rk::*;
 use periferico_core::transport::MockTransport;
+use std::time::Duration;
 
 // Datos reales de una captura del programa de RK con el teclado RK-M75 (258A:0150).
 // Lectura de la configuración (respuestas a la orden 0x44) ...
@@ -38,7 +39,12 @@ fn pages_written() -> Vec<Vec<u8>> {
 fn keyboard(responses: Vec<Vec<u8>>) -> Keyboard<MockTransport> {
     let mut t = MockTransport::default();
     t.responses.extend(responses);
-    Keyboard::new(t)
+    Keyboard::new(t).page_delay(Duration::ZERO)
+}
+
+/// El teclado devuelve cada página escrita tal cual (verificado en la captura).
+fn echoes(pages: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    pages
 }
 
 #[test]
@@ -78,13 +84,43 @@ fn cambiar_el_modo_genera_exactamente_los_paquetes_de_la_captura() {
 
 #[test]
 fn escribir_la_configuracion_envia_diez_paquetes() {
-    let mut k = keyboard(vec![]);
     let mut config = vec![0u8; CONFIG_LEN];
     config[126] = 0x5A;
     config[127] = 0xA5;
+    let mut k = keyboard(echoes(config_to_pages(&config)));
     k.write_config(&config).unwrap();
     assert_eq!(k.transport().written.len(), 10);
     assert_eq!(k.transport().written[9][3], 9);
+}
+
+#[test]
+fn espera_el_eco_de_cada_pagina_antes_de_enviar_la_siguiente() {
+    let mut config = vec![0u8; CONFIG_LEN];
+    config[126] = 0x5A;
+    config[127] = 0xA5;
+    // Sin ningún eco: se envía la primera página y se para ahí.
+    let mut k = keyboard(vec![]);
+    assert!(k.write_config(&config).is_err());
+    assert_eq!(k.transport().written.len(), 1);
+    // Con el eco de la primera solamente: se envía la segunda y se para.
+    let mut k = keyboard(vec![config_to_pages(&config)[0].clone()]);
+    assert!(k.write_config(&config).is_err());
+    assert_eq!(k.transport().written.len(), 2);
+}
+
+#[test]
+fn ignora_otros_informes_mientras_espera_el_eco() {
+    let mut config = vec![0u8; CONFIG_LEN];
+    config[126] = 0x5A;
+    config[127] = 0xA5;
+    let pages = config_to_pages(&config);
+    let mut responses = Vec::new();
+    for p in &pages {
+        responses.push(vec![0x13, 0x55, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        responses.push(p.clone());
+    }
+    let mut k = keyboard(responses);
+    k.write_config(&config).unwrap();
 }
 
 #[test]
@@ -123,10 +159,10 @@ fn ignora_respuestas_de_otro_tipo_mientras_lee() {
 #[test]
 fn cambiar_el_modo_lee_modifica_y_escribe_solo_ese_byte() {
     let mut responses = pages_read();
-    // Tras escribir, vuelve a leer: se simula con la configuración ya cambiada.
+    responses.extend(echoes(pages_written())); // ecos de la escritura
     let mut after = pages_read();
     after[0][15] = 2;
-    responses.extend(after);
+    responses.extend(after); // lectura de comprobación
     let mut k = keyboard(responses);
     let (before, now) = k.set_light_mode(2).unwrap();
     assert_eq!(before[MODE_OFFSET], 0);

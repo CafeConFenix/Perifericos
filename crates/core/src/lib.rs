@@ -8,3 +8,4 @@ pub mod model;
 pub mod registry;
 pub mod rk;
 pub mod transport;
+pub mod update;
