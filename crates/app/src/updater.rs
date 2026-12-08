@@ -55,7 +55,16 @@ fn check(current: &str) -> Result<Option<String>, String> {
         .output()
         .map_err(|e| format!("no se pudo ejecutar curl: {e}"))?;
     if !out.status.success() {
-        return Err("no se pudo consultar GitHub (¿sin conexión, o el repositorio es privado?)".to_string());
+        let detail = String::from_utf8_lossy(&out.stderr);
+        let detail = detail.lines().next().unwrap_or("").trim();
+        let reason = if detail.contains("404") {
+            "GitHub no encuentra la versión: el repositorio es privado o aún no tiene ninguna release"
+        } else if detail.contains("403") || detail.contains("429") {
+            "GitHub limita las consultas; prueba en unos minutos"
+        } else {
+            "sin conexión con GitHub"
+        };
+        return Err(format!("{reason}. Repo: {REPO}"));
     }
     let json = String::from_utf8_lossy(&out.stdout);
     let tag = latest_tag(&json).ok_or("GitHub no devolvió ninguna versión publicada")?;

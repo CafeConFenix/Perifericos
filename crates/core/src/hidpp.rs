@@ -259,7 +259,7 @@ impl<T: Transport> G733<T> {
         }
         let r = self.raw_call(EQUALIZER, 2, &[0])?;
         let gains: Vec<i8> = r
-            .get(5..5 + bands)
+            .get(4..4 + bands)
             .ok_or(HidppError::BadResponse)?
             .iter()
             .map(|&b| b as i8)

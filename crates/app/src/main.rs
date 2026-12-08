@@ -86,6 +86,7 @@ struct App {
     message: Option<(bool, String)>,
     minimize_on_start: bool,
     logo: egui::TextureHandle,
+    photos: [(egui::TextureHandle, egui::Vec2); 3], // ratón, teclado, cascos
     mouse_seen: bool,
     mouse_battery: Option<u8>,
     mouse_polling: Option<u16>,
@@ -145,6 +146,15 @@ fn main() -> eframe::Result {
                 egui::ColorImage::from_rgba_unmultiplied([ICON_SIZE as usize; 2], ICON_RGBA),
                 egui::TextureOptions::LINEAR,
             );
+            let photo = |name: &str, rgba: &[u8], w: usize, h: usize| {
+                let tex = cc.egui_ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied([w, h], rgba), egui::TextureOptions::LINEAR);
+                (tex, egui::vec2(w as f32, h as f32))
+            };
+            let photos = [
+                photo("mouse", include_bytes!("../assets/mouse.rgba"), 142, 150),
+                photo("keyboard", include_bytes!("../assets/keyboard.rgba"), 200, 79),
+                photo("headset", include_bytes!("../assets/headset.rgba"), 92, 150),
+            ];
             updater::cleanup();
             let (update, update_rx) = if updater::configured() {
                 (updater::UpdateState::Checking, Some(updater::spawn_check(cc.egui_ctx.clone(), version())))
@@ -163,6 +173,7 @@ fn main() -> eframe::Result {
                 message: None,
                 minimize_on_start: minimized,
                 logo,
+                photos,
                 mouse_seen: false,
                 mouse_battery: None,
                 mouse_polling: None,
@@ -612,6 +623,7 @@ impl App {
     }
 
     /// Dibujo sencillo de cada periférico (sin imágenes externas: pesa cero).
+    #[allow(dead_code)]
     fn device_icon(ui: &mut egui::Ui, kind: DeviceKind, size: egui::Vec2, color: egui::Color32) {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let p = ui.painter();
@@ -672,8 +684,19 @@ impl App {
                         ui.set_width(w - 44.0);
                         ui.set_height(190.0);
                         ui.vertical_centered(|ui| {
-                            let color = if found.is_some() { theme::ACCENT } else { theme::MUTED };
-                            Self::device_icon(ui, kind, egui::vec2(110.0, 90.0), color);
+                            let idx = match kind {
+                                DeviceKind::Mouse => 0,
+                                DeviceKind::Keyboard => 1,
+                                DeviceKind::Headset => 2,
+                            };
+                            let (tex, size) = &self.photos[idx];
+                            let scale = (120.0 / size.y).min((w - 60.0) / size.x);
+                            let tint = if found.is_some() { egui::Color32::WHITE } else { egui::Color32::from_gray(70) };
+                            ui.allocate_ui(egui::vec2(w - 44.0, 130.0), |ui| {
+                                ui.centered_and_justified(|ui| {
+                                    ui.add(egui::Image::new((tex.id(), *size * scale)).tint(tint));
+                                });
+                            });
                             ui.add_space(8.0);
                             ui.label(RichText::new(title).size(18.0).strong());
                             ui.label(RichText::new(found.unwrap_or("No detectado")).size(12.0).color(theme::MUTED));

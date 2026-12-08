@@ -248,8 +248,9 @@ fn lee_el_ecualizador_del_volcado_real() {
         reply(0x06, 1, &[0x00, 0x00, 0x20, 0x00, 0x40, 0x00, 0x7D, 0x00, 0xFA, 0x01, 0xF4, 0x03, 0xE8, 0x07, 0xD0]),
         // las 3 restantes: 4000, 8000, 16000, empezando por la banda 7
         reply(0x06, 1, &[0x07, 0x0F, 0xA0, 0x1F, 0x40, 0x3E, 0x80]),
-        // ganancias: un byte a cero y 10 valores con signo
-        reply(0x06, 2, &[0x00, 0, 3, 0xFD, 0, 12, 0xF4, 0, 0, 1, 0xFF]),
+        // ganancias: 10 valores con signo desde el primer byte (comprobado con unos G733 reales:
+        // leer un byte más tarde desplazaba todas las bandas una posición)
+        reply(0x06, 2, &[0, 3, 0xFD, 0, 12, 0xF4, 0, 0, 1, 0xFF, 0]),
     ]);
     let eq = g.equalizer().unwrap();
     assert_eq!(eq.range_db, 12);
