@@ -25,6 +25,8 @@ pub const SIDETONE: u16 = 0x8300;
 /// Efectos de color LED. Los G733 tienen 2 zonas y 4 efectos por zona (según el volcado
 /// real: apagado 0, fijo 1, respiración 0x0A, ciclo 3).
 pub const LED_EFFECTS: u16 = 0x8070;
+/// Ecualizador (10 bandas en los G733 según el volcado real).
+pub const EQUALIZER: u16 = 0x8310;
 pub const LED_ZONES: u8 = 2;
 const LED_FN_SET_EFFECT: u8 = 3;
 const LED_EFFECT_OFF: u8 = 0;
@@ -51,6 +53,14 @@ impl From<TransportError> for HidppError {
     fn from(e: TransportError) -> Self {
         HidppError::Transport(e)
     }
+}
+
+/// Ecualizador: frecuencias (Hz) y ganancias (dB) de cada banda y el rango máximo en dB.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Equalizer {
+    pub range_db: u8,
+    pub frequencies: Vec<u16>,
+    pub gains: Vec<i8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +235,59 @@ impl<T: Transport> G733<T> {
             return Err(HidppError::InvalidZone(zone));
         }
         self.raw_call(LED_EFFECTS, LED_FN_SET_EFFECT, &[zone, LED_EFFECT_OFF])?;
+        Ok(())
+    }
+
+    /// Número de bandas y rango (función 0), frecuencias (función 1, por tramos) y
+    /// ganancias actuales (función 2).
+    pub fn equalizer(&mut self) -> Result<Equalizer, HidppError> {
+        let (bands, range_db) = self.equalizer_info()?;
+        let mut frequencies: Vec<u16> = Vec::new();
+        while frequencies.len() < bands {
+            let start = frequencies.len() as u8;
+            let r = self.raw_call(EQUALIZER, 1, &[start])?;
+            let before = frequencies.len();
+            for pair in r.get(5..).unwrap_or(&[]).chunks_exact(2) {
+                if frequencies.len() >= bands {
+                    break;
+                }
+                frequencies.push(u16::from_be_bytes([pair[0], pair[1]]));
+            }
+            if frequencies.len() == before {
+                return Err(HidppError::BadResponse);
+            }
+        }
+        let r = self.raw_call(EQUALIZER, 2, &[0])?;
+        let gains: Vec<i8> = r
+            .get(5..5 + bands)
+            .ok_or(HidppError::BadResponse)?
+            .iter()
+            .map(|&b| b as i8)
+            .collect();
+        Ok(Equalizer { range_db, frequencies, gains })
+    }
+
+    fn equalizer_info(&mut self) -> Result<(usize, u8), HidppError> {
+        let r = self.raw_call(EQUALIZER, 0, &[])?;
+        if r.len() < 6 || r[4] == 0 {
+            return Err(HidppError::BadResponse);
+        }
+        Ok((r[4] as usize, r[5]))
+    }
+
+    /// Escribe las ganancias de todas las bandas (en dB, con signo). El formato (prefijo 2
+    /// y un byte por banda) sigue el estándar; hay que leerlo de vuelta para comprobarlo.
+    pub fn set_equalizer(&mut self, gains: &[i8]) -> Result<(), HidppError> {
+        let (bands, range_db) = self.equalizer_info()?;
+        if gains.len() != bands {
+            return Err(HidppError::BadResponse);
+        }
+        if let Some(&bad) = gains.iter().find(|g| g.unsigned_abs() > range_db) {
+            return Err(HidppError::InvalidLevel(bad.unsigned_abs()));
+        }
+        let mut params = vec![0x02];
+        params.extend(gains.iter().map(|&g| g as u8));
+        self.raw_call(EQUALIZER, 3, &params)?;
         Ok(())
     }
 

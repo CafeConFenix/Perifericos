@@ -231,3 +231,58 @@ fn un_efecto_que_los_cascos_no_tienen_se_dice_sin_enviar_nada() {
     assert_eq!(g.set_light_cycle(0, 1000), Err(HidppError::NotSupportedEffect(3)));
     assert_eq!(g.transport().written.len(), 3); // búsqueda, sin orden de efecto
 }
+
+// --- Ecualizador (0x8310) ---
+
+/// Datos del volcado real: 10 bandas, rango de 12 dB.
+fn eq_info() -> Vec<u8> {
+    reply(0x06, 0, &[0x0A, 0x0C, 0x01])
+}
+
+#[test]
+fn lee_el_ecualizador_del_volcado_real() {
+    let mut g = headset(vec![
+        reply(0x00, 0, &[0x06]),
+        eq_info(),
+        // 7 frecuencias: 32, 64, 125, 250, 500, 1000, 2000 (big-endian tras un byte de inicio)
+        reply(0x06, 1, &[0x00, 0x00, 0x20, 0x00, 0x40, 0x00, 0x7D, 0x00, 0xFA, 0x01, 0xF4, 0x03, 0xE8, 0x07, 0xD0]),
+        // las 3 restantes: 4000, 8000, 16000, empezando por la banda 7
+        reply(0x06, 1, &[0x07, 0x0F, 0xA0, 0x1F, 0x40, 0x3E, 0x80]),
+        // ganancias: un byte a cero y 10 valores con signo
+        reply(0x06, 2, &[0x00, 0, 3, 0xFD, 0, 12, 0xF4, 0, 0, 1, 0xFF]),
+    ]);
+    let eq = g.equalizer().unwrap();
+    assert_eq!(eq.range_db, 12);
+    assert_eq!(eq.frequencies, vec![32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+    assert_eq!(eq.gains, vec![0, 3, -3, 0, 12, -12, 0, 0, 1, -1]);
+}
+
+#[test]
+fn escribe_las_ganancias_con_el_prefijo_dos() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x06]), eq_info(), reply(0x06, 3, &[])]);
+    g.set_equalizer(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).unwrap();
+    let sent = &g.transport().written[2];
+    assert_eq!(&sent[..15], &[0x11, 0xFF, 0x06, 0x3A, 0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+}
+
+#[test]
+fn las_ganancias_negativas_se_envian_como_byte_con_signo() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x06]), eq_info(), reply(0x06, 3, &[])]);
+    g.set_equalizer(&[-12, -1, 0, 0, 0, 0, 0, 0, 0, 12]).unwrap();
+    let sent = &g.transport().written[2];
+    assert_eq!(&sent[4..15], &[0x02, 0xF4, 0xFF, 0, 0, 0, 0, 0, 0, 0, 12]);
+}
+
+#[test]
+fn una_ganancia_fuera_de_rango_no_se_envia() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x06]), eq_info()]);
+    assert_eq!(g.set_equalizer(&[13, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Err(HidppError::InvalidLevel(13)));
+    assert_eq!(g.transport().written.len(), 2); // búsqueda del índice y consulta, sin escritura
+}
+
+#[test]
+fn un_numero_de_bandas_distinto_no_se_envia() {
+    let mut g = headset(vec![reply(0x00, 0, &[0x06]), eq_info()]);
+    assert_eq!(g.set_equalizer(&[0, 0, 0]), Err(HidppError::BadResponse));
+    assert_eq!(g.transport().written.len(), 2);
+}

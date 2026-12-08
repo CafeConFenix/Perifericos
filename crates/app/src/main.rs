@@ -10,7 +10,7 @@ use eframe::egui::{self, RichText};
 use hidapi::HidApi;
 use periferico_core::asus::{button_name, ButtonBinding, Gladius3, Lighting, SetLayout, DPI_MAX, DPI_MIN, DPI_STEP};
 use periferico_core::config::Config;
-use periferico_core::hidpp::{voltage_to_percent, G733};
+use periferico_core::hidpp::{voltage_to_percent, Equalizer, G733};
 use periferico_core::model::{features, Feature, Status};
 use periferico_core::registry::DeviceKind;
 use std::ffi::CString;
@@ -63,6 +63,7 @@ enum HeadsetAction {
     ApplySidetone(CString),
     LightColor(CString, LightEffect),
     LightOff(CString),
+    ApplyEq(CString),
     Refresh(CString),
 }
 
@@ -90,6 +91,8 @@ struct App {
     sidetone: u8,
     headset_color: [u8; 3],
     headset_effect: LightEffect,
+    headset_eq: Option<Equalizer>,
+    eq_gains: Vec<i8>,
     /// Texto del último volcado de diagnóstico.
     dump: String,
     /// Último volcado de cada dispositivo, para señalar qué bytes cambian entre dos.
@@ -154,6 +157,8 @@ fn main() -> eframe::Result {
                 sidetone: 0,
                 headset_color: [0x00, 0xE6, 0x76],
                 headset_effect: LightEffect::Fixed,
+                headset_eq: None,
+                eq_gains: Vec::new(),
                 dump: String::new(),
                 last_mouse_dump: None,
                 last_keyboard_dump: None,
@@ -211,6 +216,7 @@ impl App {
             None => {
                 self.headset_seen = false;
                 self.headset_battery_mv = None;
+                self.headset_eq = None;
             }
             _ => {}
         }
@@ -225,11 +231,15 @@ impl App {
     fn read_headset(&mut self, path: &CString) {
         let result = self.open_headset(path).map(|mut g| {
             let battery = g.battery().ok().map(|b| b.millivolts);
-            (battery, g.sidetone().ok())
+            (battery, g.sidetone().ok(), g.equalizer().ok())
         });
         match result {
-            Ok((battery, sidetone)) => {
+            Ok((battery, sidetone, eq)) => {
                 self.headset_battery_mv = battery;
+                if let Some(eq) = eq {
+                    self.eq_gains = eq.gains.clone();
+                    self.headset_eq = Some(eq);
+                }
                 if let Some(s) = sidetone {
                     self.sidetone = s;
                 }
@@ -239,6 +249,28 @@ impl App {
             }
             Err(e) => self.message = Some((false, format!("No se pudo leer los cascos: {e}"))),
         }
+    }
+
+    /// Escribe las ganancias del ecualizador y las lee de vuelta para comprobarlas.
+    fn apply_eq(&mut self, path: &CString) {
+        let wanted = self.eq_gains.clone();
+        let result = self.open_headset(path).and_then(|mut g| {
+            g.set_equalizer(&wanted).map_err(|e| format!("{e:?}"))?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            g.equalizer().map_err(|e| format!("no se pudo leer de vuelta: {e:?}"))
+        });
+        self.message = Some(match result {
+            Ok(eq) if eq.gains == wanted => {
+                self.headset_eq = Some(eq);
+                (true, "Ecualizador aplicado y verificado".to_string())
+            }
+            Ok(eq) => {
+                let got = eq.gains.clone();
+                self.headset_eq = Some(eq);
+                (false, format!("Los cascos informan de {got:?} en vez de {wanted:?}"))
+            }
+            Err(e) => (false, format!("No se pudo ajustar el ecualizador: {e}")),
+        });
     }
 
     fn apply_sidetone(&mut self, path: &CString) {
@@ -571,6 +603,7 @@ impl App {
                 let c = self.headset_color;
                 self.apply_headset_light(&path, Some(c), effect);
             }
+            Some(HeadsetAction::ApplyEq(path)) => self.apply_eq(&path),
             Some(HeadsetAction::LightOff(path)) => self.apply_headset_light(&path, None, LightEffect::Fixed),
             Some(HeadsetAction::Refresh(path)) => {
                 self.message = None;
@@ -614,6 +647,37 @@ impl App {
             }
             ui.label(RichText::new("experimental").size(12.0).color(theme::WARN));
         });
+        if let Some(eq) = self.headset_eq.clone() {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Ecualizador").color(theme::MUTED));
+            ui.horizontal(|ui| {
+                for (name, gains) in [
+                    ("Plano", [0i8, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                    ("Graves", [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
+                    ("Agudos", [0, 0, 0, 0, 0, 0, 2, 4, 5, 6]),
+                    ("Voz", [-2, -1, 0, 1, 3, 3, 2, 0, -1, -2]),
+                ] {
+                    if ui.small_button(name).clicked() && gains.len() == eq.gains.len() {
+                        self.eq_gains = gains.to_vec();
+                    }
+                }
+            });
+            let range = eq.range_db as i8;
+            ui.horizontal(|ui| {
+                for (i, freq) in eq.frequencies.iter().enumerate() {
+                    ui.vertical(|ui| {
+                        if let Some(g) = self.eq_gains.get_mut(i) {
+                            ui.add(egui::Slider::new(g, -range..=range).vertical());
+                        }
+                        let label = if *freq >= 1000 { format!("{}k", freq / 1000) } else { format!("{freq}") };
+                        ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
+                    });
+                }
+            });
+            if ui.button("Aplicar ecualizador").clicked() {
+                *action = Some(HeadsetAction::ApplyEq(path.clone()));
+            }
+        }
         ui.label(RichText::new("Experimental: basado en el estándar HID++, sin probar con unos G733 reales.").size(12.0).color(theme::WARN));
     }
 
