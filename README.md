@@ -44,3 +44,8 @@ Abajo del menú lateral hay un botón **Buscar actualizaciones**. Al subir a Git
 **Actualizar ahora**, descarga `Perifericos.exe`, lo sustituye y se reinicia. El repositorio debe ser
 **público** (si es privado, GitHub no deja descargar sin credenciales). La primera vez que uses esta
 función tienes que instalar a mano la versión que la incluye.
+
+## Navegación
+
+**Inicio** muestra una tarjeta por periférico (dibujo, nombre y estado); al pulsarla se abre la página de ese
+periférico. Las fotos reales de los productos se pueden añadir en la versión final.

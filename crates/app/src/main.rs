@@ -32,7 +32,8 @@ fn version() -> &'static str {
 
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
-    Devices,
+    Home,
+    Device(DeviceKind),
     HardwareTest,
     Settings,
 }
@@ -155,7 +156,7 @@ fn main() -> eframe::Result {
             Ok(Box::new(App {
                 cfg,
                 cfg_path,
-                page: Page::Devices,
+                page: Page::Home,
                 api,
                 scan,
                 last_scan: Instant::now(),
@@ -583,7 +584,10 @@ impl App {
         });
         ui.add_space(14.0);
         for (page, label) in [
-            (Page::Devices, "Dispositivos"),
+            (Page::Home, "Inicio"),
+            (Page::Device(DeviceKind::Mouse), "Ratón"),
+            (Page::Device(DeviceKind::Keyboard), "Teclado"),
+            (Page::Device(DeviceKind::Headset), "Cascos"),
             (Page::HardwareTest, "Prueba de hardware"),
             (Page::Settings, "Configuración"),
         ] {
@@ -607,10 +611,93 @@ impl App {
         ui.add_space(12.0);
     }
 
-    fn devices_page(&mut self, ui: &mut egui::Ui) {
+    /// Dibujo sencillo de cada periférico (sin imágenes externas: pesa cero).
+    fn device_icon(ui: &mut egui::Ui, kind: DeviceKind, size: egui::Vec2, color: egui::Color32) {
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let p = ui.painter();
+        let stroke = egui::Stroke::new(2.5, color);
+        let c = rect.center();
+        match kind {
+            DeviceKind::Keyboard => {
+                let body = egui::Rect::from_center_size(c, egui::vec2(size.x * 0.9, size.y * 0.5));
+                p.rect_stroke(body, 8.0, stroke, egui::StrokeKind::Inside);
+                for row in 0..3 {
+                    let n = if row == 2 { 4 } else { 7 };
+                    let y = body.top() + body.height() * (0.22 + 0.28 * row as f32);
+                    let w = body.width() * 0.82;
+                    for i in 0..n {
+                        let x = body.left() + body.width() * 0.09 + w * (i as f32 + 0.5) / n as f32;
+                        let kw = if row == 2 { w / n as f32 * 0.8 } else { 6.0 };
+                        p.line_segment([egui::pos2(x - kw / 2.0, y), egui::pos2(x + kw / 2.0, y)], egui::Stroke::new(2.0, color));
+                    }
+                }
+            }
+            DeviceKind::Mouse => {
+                let body = egui::Rect::from_center_size(c, egui::vec2(size.x * 0.42, size.y * 0.95));
+                p.rect_stroke(body, body.width() / 2.0, stroke, egui::StrokeKind::Inside);
+                p.line_segment([egui::pos2(c.x, body.top()), egui::pos2(c.x, body.top() + body.height() * 0.38)], stroke);
+                p.line_segment([egui::pos2(body.left(), body.top() + body.height() * 0.38), egui::pos2(body.right(), body.top() + body.height() * 0.38)], stroke);
+                p.rect_filled(egui::Rect::from_center_size(egui::pos2(c.x, body.top() + body.height() * 0.2), egui::vec2(4.0, 12.0)), 2.0, color);
+            }
+            DeviceKind::Headset => {
+                let r = size.y * 0.38;
+                let top = egui::pos2(c.x, c.y - size.y * 0.02);
+                let pts: Vec<egui::Pos2> = (0..=24)
+                    .map(|i| {
+                        let a = std::f32::consts::PI * (1.0 + i as f32 / 24.0);
+                        egui::pos2(top.x + r * a.cos(), top.y + r * a.sin())
+                    })
+                    .collect();
+                p.add(egui::Shape::line(pts, stroke));
+                for dx in [-r, r] {
+                    let cup = egui::Rect::from_center_size(egui::pos2(top.x + dx, top.y + size.y * 0.12), egui::vec2(size.x * 0.16, size.y * 0.4));
+                    p.rect_filled(cup, 6.0, color);
+                }
+            }
+        }
+    }
+
+    fn home_page(&mut self, ui: &mut egui::Ui) {
         let n = self.scan.found.len();
-        let subtitle = if n == 0 { "Conecta tu dispositivo.".to_string() } else { format!("{n} conectado(s).") };
-        Self::page_title(ui, "Dispositivos", &subtitle);
+        let subtitle = if n == 0 { "No hay periféricos conectados.".to_string() } else { format!("{n} de 3 conectados.") };
+        Self::page_title(ui, "Inicio", &subtitle);
+        let gap = 12.0;
+        let w = ((ui.available_width() - gap * 2.0) / 3.0).max(150.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (kind, title) in [(DeviceKind::Mouse, "Ratón"), (DeviceKind::Keyboard, "Teclado"), (DeviceKind::Headset, "Cascos")] {
+                let found = self.scan.found.iter().find(|f| f.id.kind == kind).map(|f| f.id.name);
+                let resp = theme::card()
+                    .show(ui, |ui| {
+                        ui.set_width(w - 44.0);
+                        ui.set_height(190.0);
+                        ui.vertical_centered(|ui| {
+                            let color = if found.is_some() { theme::ACCENT } else { theme::MUTED };
+                            Self::device_icon(ui, kind, egui::vec2(110.0, 90.0), color);
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(title).size(18.0).strong());
+                            ui.label(RichText::new(found.unwrap_or("No detectado")).size(12.0).color(theme::MUTED));
+                            let (txt, col) = if found.is_some() { ("Conectado", theme::ACCENT) } else { ("Desconectado", theme::MUTED) };
+                            ui.label(RichText::new(txt).size(12.0).color(col));
+                        });
+                    })
+                    .response
+                    .interact(egui::Sense::click());
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.page = Page::Device(kind);
+                }
+            }
+        });
+    }
+
+    fn devices_page(&mut self, ui: &mut egui::Ui, only: DeviceKind) {
+        let subtitle = if self.scan.found.iter().any(|f| f.id.kind == only) { "Conectado." } else { "No detectado." };
+        let title = match only {
+            DeviceKind::Mouse => "Ratón",
+            DeviceKind::Keyboard => "Teclado",
+            DeviceKind::Headset => "Cascos",
+        };
+        Self::page_title(ui, title, subtitle);
 
         if let Some((ok, text)) = &self.message {
             let color = if *ok { theme::ACCENT } else { theme::WARN };
@@ -620,7 +707,7 @@ impl App {
         let mut action: Option<MouseAction> = None;
         let mut headset_action: Option<HeadsetAction> = None;
         let mut keyboard_action: Option<KeyboardAction> = None;
-        for kind in [DeviceKind::Mouse, DeviceKind::Keyboard, DeviceKind::Headset] {
+        for kind in [only] {
             let found = self.scan.found.iter().find(|f| f.id.kind == kind).map(|f| (f.id.name, f.path.clone()));
             theme::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1113,7 +1200,8 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(24)))
             .show(ctx, |ui| match self.page {
-                Page::Devices => egui::ScrollArea::vertical().show(ui, |ui| self.devices_page(ui)).inner,
+                Page::Home => egui::ScrollArea::vertical().show(ui, |ui| self.home_page(ui)).inner,
+                Page::Device(kind) => egui::ScrollArea::vertical().show(ui, |ui| self.devices_page(ui, kind)).inner,
                 Page::HardwareTest => self.hardware_page(ui),
                 Page::Settings => self.settings_page(ui),
             });
