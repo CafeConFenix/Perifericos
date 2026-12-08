@@ -13,6 +13,7 @@ use periferico_core::config::Config;
 use periferico_core::hidpp::{voltage_to_percent, Equalizer, G733};
 use periferico_core::model::{features, Feature, Status};
 use periferico_core::registry::DeviceKind;
+use periferico_core::rk::{Keyboard as RkKeyboard, CONFIG_LEN, MODE_OFFSET};
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -59,6 +60,12 @@ enum LightEffect {
     Cycle,
 }
 
+enum KeyboardAction {
+    Refresh(CString),
+    ApplyMode(CString),
+    Restore(CString),
+}
+
 enum HeadsetAction {
     ApplySidetone(CString),
     LightColor(CString, LightEffect),
@@ -92,6 +99,8 @@ struct App {
     headset_color: [u8; 3],
     headset_effect: LightEffect,
     headset_eq: Option<Equalizer>,
+    kb_config: Option<Vec<u8>>,
+    kb_mode: u8,
     eq_gains: Vec<i8>,
     /// Texto del último volcado de diagnóstico.
     dump: String,
@@ -158,6 +167,8 @@ fn main() -> eframe::Result {
                 headset_color: [0x00, 0xE6, 0x76],
                 headset_effect: LightEffect::Fixed,
                 headset_eq: None,
+                kb_config: None,
+                kb_mode: 2,
                 eq_gains: Vec::new(),
                 dump: String::new(),
                 last_mouse_dump: None,
@@ -538,6 +549,7 @@ impl App {
 
         let mut action: Option<MouseAction> = None;
         let mut headset_action: Option<HeadsetAction> = None;
+        let mut keyboard_action: Option<KeyboardAction> = None;
         for kind in [DeviceKind::Mouse, DeviceKind::Keyboard, DeviceKind::Headset] {
             let found = self.scan.found.iter().find(|f| f.id.kind == kind).map(|f| (f.id.name, f.path.clone()));
             theme::card().show(ui, |ui| {
@@ -550,6 +562,10 @@ impl App {
                     (Some((name, path)), DeviceKind::Headset) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
                         self.headset_controls(ui, path, &mut headset_action);
+                    }
+                    (Some((name, path)), DeviceKind::Keyboard) => {
+                        ui.label(RichText::new(*name).size(18.0).strong());
+                        self.keyboard_controls(ui, path, &mut keyboard_action);
                     }
                     (Some((name, _)), _) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
@@ -569,7 +585,7 @@ impl App {
                     let shown_above = match kind {
                         DeviceKind::Mouse => matches!(feature, Feature::Dpi | Feature::Battery | Feature::PollingRate | Feature::Lighting),
                         DeviceKind::Headset => matches!(feature, Feature::Battery | Feature::Sidetone | Feature::Lighting),
-                        DeviceKind::Keyboard => false,
+                        DeviceKind::Keyboard => matches!(feature, Feature::Lighting),
                     };
                     if found.is_some() && shown_above {
                         continue;
@@ -597,6 +613,12 @@ impl App {
             }
             None => {}
         }
+        match keyboard_action {
+            Some(KeyboardAction::Refresh(path)) => self.read_keyboard(&path),
+            Some(KeyboardAction::ApplyMode(path)) => self.apply_keyboard_mode(&path),
+            Some(KeyboardAction::Restore(path)) => self.restore_keyboard(&path),
+            None => {}
+        }
         match headset_action {
             Some(HeadsetAction::ApplySidetone(path)) => self.apply_sidetone(&path),
             Some(HeadsetAction::LightColor(path, effect)) => {
@@ -611,6 +633,125 @@ impl App {
             }
             None => {}
         }
+    }
+
+    fn open_keyboard(&self, path: &CString) -> Result<RkKeyboard<hid::HidTransport>, String> {
+        let api = self.api.as_ref().ok_or("No se puede acceder a los dispositivos HID")?;
+        let dev = api.open_path(path).map_err(|e| e.to_string())?;
+        Ok(RkKeyboard::new(hid::HidTransport::numbered(dev)))
+    }
+
+    fn keyboard_backup_path() -> PathBuf {
+        config_path().with_file_name("teclado_copia.txt")
+    }
+
+    fn read_keyboard(&mut self, path: &CString) {
+        match self.open_keyboard(path).and_then(|mut k| k.read_config().map_err(|e| format!("{e:?}"))) {
+            Ok(config) => {
+                self.kb_mode = config[MODE_OFFSET];
+                self.kb_config = Some(config);
+                self.message = Some((true, "Configuración del teclado leída".to_string()));
+            }
+            Err(e) => self.message = Some((false, format!("No se pudo leer el teclado: {e}"))),
+        }
+    }
+
+    /// Cambia solo el modo de luz. Antes de la primera escritura guarda una copia de la
+    /// configuración original (no se sobrescribe después) y al final comprueba por lectura
+    /// que solo ha cambiado ese byte.
+    fn apply_keyboard_mode(&mut self, path: &CString) {
+        let mode = self.kb_mode;
+        let backup = Self::keyboard_backup_path();
+        let result = self.open_keyboard(path).and_then(|mut k| {
+            let before = k.read_config().map_err(|e| format!("no se pudo leer antes de escribir: {e:?}"))?;
+            if !backup.exists() {
+                if let Some(dir) = backup.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let text: String = before.iter().map(|b| format!("{b:02X}")).collect();
+                std::fs::write(&backup, text).map_err(|e| format!("no se pudo guardar la copia de seguridad ({e}); no se ha escrito nada"))?;
+            }
+            let mut config = before.clone();
+            config[MODE_OFFSET] = mode;
+            k.write_config(&config).map_err(|e| format!("{e:?}"))?;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let after = k.read_config().map_err(|e| format!("no se pudo leer de vuelta: {e:?}"))?;
+            Ok((before, after))
+        });
+        self.message = Some(match result {
+            Ok((before, after)) => {
+                let extra: Vec<usize> = (0..CONFIG_LEN).filter(|&i| i != MODE_OFFSET && before[i] != after[i]).collect();
+                self.kb_config = Some(after.clone());
+                if after[MODE_OFFSET] == mode && extra.is_empty() {
+                    (true, format!("Modo de luz {mode} aplicado y verificado"))
+                } else if after[MODE_OFFSET] == mode {
+                    (false, format!("Modo {mode} aplicado, pero también han cambiado los bytes {extra:?}"))
+                } else {
+                    (false, format!("El teclado informa de modo {} en vez de {mode}", after[MODE_OFFSET]))
+                }
+            }
+            Err(e) => (false, e),
+        });
+    }
+
+    fn restore_keyboard(&mut self, path: &CString) {
+        let result = (|| -> Result<Vec<u8>, String> {
+            let text = std::fs::read_to_string(Self::keyboard_backup_path()).map_err(|_| "no hay copia de seguridad guardada".to_string())?;
+            let text = text.trim();
+            if text.len() != CONFIG_LEN * 2 {
+                return Err("la copia de seguridad está dañada".to_string());
+            }
+            let config: Vec<u8> = (0..CONFIG_LEN)
+                .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| "la copia de seguridad está dañada".to_string()))
+                .collect::<Result<_, _>>()?;
+            let mut k = self.open_keyboard(path)?;
+            k.write_config(&config).map_err(|e| format!("{e:?}"))?;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            k.read_config().map_err(|e| format!("no se pudo leer de vuelta: {e:?}"))
+        })();
+        self.message = Some(match result {
+            Ok(config) => {
+                self.kb_mode = config[MODE_OFFSET];
+                self.kb_config = Some(config);
+                (true, "Configuración original del teclado restaurada".to_string())
+            }
+            Err(e) => (false, format!("No se pudo restaurar: {e}")),
+        });
+    }
+
+    fn keyboard_controls(&mut self, ui: &mut egui::Ui, path: &CString, action: &mut Option<KeyboardAction>) {
+        ui.horizontal(|ui| {
+            let state = match &self.kb_config {
+                Some(c) => format!("Modo de luz actual: {}", c[MODE_OFFSET]),
+                None => "Modo de luz: sin leer".to_string(),
+            };
+            ui.label(RichText::new(state).color(theme::MUTED));
+            if ui.small_button("Leer").clicked() {
+                *action = Some(KeyboardAction::Refresh(path.clone()));
+            }
+        });
+        ui.horizontal(|ui| {
+            for (mode, label) in [(0u8, "Apagada"), (2, "Respiración")] {
+                if ui.selectable_label(self.kb_mode == mode, label).clicked() {
+                    self.kb_mode = mode;
+                }
+            }
+            ui.label(RichText::new("Otro modo").size(12.0).color(theme::MUTED));
+            ui.add(egui::DragValue::new(&mut self.kb_mode).range(0..=15));
+            if ui.button("Aplicar luz").clicked() {
+                *action = Some(KeyboardAction::ApplyMode(path.clone()));
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button("Restaurar configuración original").clicked() {
+                *action = Some(KeyboardAction::Restore(path.clone()));
+            }
+            ui.label(
+                RichText::new("experimental · solo se cambia el modo; la primera vez se guarda una copia")
+                    .size(12.0)
+                    .color(theme::WARN),
+            );
+        });
     }
 
     fn headset_controls(&mut self, ui: &mut egui::Ui, path: &CString, action: &mut Option<HeadsetAction>) {

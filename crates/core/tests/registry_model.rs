@@ -46,10 +46,9 @@ fn el_dpi_del_raton_esta_listo_y_sondeo_e_iluminacion_son_experimentales() {
 }
 
 #[test]
-fn el_teclado_no_tiene_nada_listo_todavia() {
-    assert!(features(DeviceKind::Keyboard)
-        .iter()
-        .all(|(_, s)| *s == Status::Pending));
+fn del_teclado_solo_la_luz_esta_en_pruebas() {
+    assert_eq!(status(DeviceKind::Keyboard, Feature::Lighting), Status::Experimental);
+    assert_eq!(status(DeviceKind::Keyboard, Feature::Remap), Status::Pending);
 }
 
 #[test]
@@ -78,7 +77,7 @@ fn bateria_y_sidetone_de_los_cascos_son_experimentales() {
 }
 
 #[test]
-fn el_teclado_gaming_kb_258a_01ac_se_reconoce_como_teclado() {
-    let k = identify(0x258A, 0x01AC).unwrap();
-    assert_eq!(k.kind, DeviceKind::Keyboard);
+fn el_gaming_kb_01ac_no_se_confunde_con_el_m75() {
+    // Según el descriptor de la captura, el M75 por cable es el 258A:0150.
+    assert!(identify(0x258A, 0x01AC).is_none());
 }

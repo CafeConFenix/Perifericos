@@ -6,4 +6,5 @@ pub mod diag;
 pub mod hidpp;
 pub mod model;
 pub mod registry;
+pub mod rk;
 pub mod transport;

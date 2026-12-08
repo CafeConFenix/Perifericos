@@ -10,9 +10,10 @@ use periferico_core::asus::{
 };
 use periferico_core::diag::bytes_diff;
 use periferico_core::hidpp::G733;
+use periferico_core::rk::Keyboard;
 use std::ffi::CStr;
 
-const KEYBOARDS: [(u16, u16); 2] = [(0x258A, 0x0150), (0x258A, 0x01AC)];
+const KEYBOARDS: [(u16, u16); 1] = [(0x258A, 0x0150)];
 
 /// Informes de características que declara el descriptor del teclado: (ID, bytes de datos).
 const KEYBOARD_FEATURE_REPORTS: [(u8, usize); 3] = [(0x05, 5), (0x0A, 7), (0x06, 1031)];
@@ -191,6 +192,25 @@ pub fn keyboard(api: &HidApi, interfaces: &[RawIface]) -> Dump {
                 ));
             }
         }
+    }
+    // Interfaz de control (FF02, uso 2): configuración de 128 bytes, solo lectura.
+    for iface in interfaces
+        .iter()
+        .filter(|i| KEYBOARDS.contains(&(i.vid, i.pid)) && i.usage_page == 0xFF02 && i.usage == 0x0002)
+    {
+        let Ok(dev) = api.open_path(&iface.path) else { continue };
+        let mut kb = Keyboard::new(HidTransport::numbered(dev));
+        match kb.read_config() {
+            Ok(config) => {
+                dump.text += "\nCONFIGURACIÓN DEL TECLADO (128 bytes; el byte 10 es el modo de luz)\n";
+                for (i, row) in config.chunks(16).enumerate() {
+                    dump.text += &format!("{:3}: {}\n", i * 16, hex(row, 16));
+                }
+                dump.sections.push(("configuración".to_string(), config));
+            }
+            Err(e) => dump.text += &format!("\nNo se pudo leer la configuración: {e:?}\n"),
+        }
+        break;
     }
     if !any {
         dump.text += "No se detecta el teclado.\n";

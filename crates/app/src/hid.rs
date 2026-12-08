@@ -94,7 +94,8 @@ pub fn scan(api: &mut Option<HidApi>) -> Scan {
 
         let Some(id) = id else { continue };
         // Un dispositivo por tipo; se prefiere la interfaz de control del driver.
-        let preferred = id.control_usage_page == Some(info.usage_page());
+        let preferred = id.control_usage_page == Some(info.usage_page())
+            && id.control_usage.map_or(true, |u| u == info.usage());
         match out.found.iter().position(|f| f.id == id) {
             None => out.found.push(Found { id, path: info.path().to_owned() }),
             Some(i) if preferred => out.found[i].path = info.path().to_owned(),
