@@ -21,8 +21,8 @@ pub fn apply(ctx: &egui::Context) {
     v.extreme_bg_color = BG;
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = ACCENT;
-    v.selection.stroke = Stroke::new(1.0, ON_ACCENT);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    v.selection.stroke = Stroke::new(1.0_f32, ON_ACCENT);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
 
     let radius = CornerRadius::same(8);
     for w in [
@@ -47,7 +47,7 @@ pub fn apply(ctx: &egui::Context) {
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(14))
         .inner_margin(egui::Margin::same(22))
 }
