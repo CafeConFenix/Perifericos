@@ -627,7 +627,7 @@ impl App {
     fn device_icon(ui: &mut egui::Ui, kind: DeviceKind, size: egui::Vec2, color: egui::Color32) {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let p = ui.painter();
-        let stroke = egui::Stroke::new(2.5, color);
+        let stroke = egui::Stroke::new(2.5_f32, color);
         let c = rect.center();
         match kind {
             DeviceKind::Keyboard => {
@@ -640,7 +640,7 @@ impl App {
                     for i in 0..n {
                         let x = body.left() + body.width() * 0.09 + w * (i as f32 + 0.5) / n as f32;
                         let kw = if row == 2 { w / n as f32 * 0.8 } else { 6.0 };
-                        p.line_segment([egui::pos2(x - kw / 2.0, y), egui::pos2(x + kw / 2.0, y)], egui::Stroke::new(2.0, color));
+                        p.line_segment([egui::pos2(x - kw / 2.0, y), egui::pos2(x + kw / 2.0, y)], egui::Stroke::new(2.0_f32, color));
                     }
                 }
             }
@@ -746,9 +746,6 @@ impl App {
                     (Some((name, path)), DeviceKind::Keyboard) => {
                         ui.label(RichText::new(*name).size(18.0).strong());
                         self.keyboard_controls(ui, path, &mut keyboard_action);
-                    }
-                    (Some((name, _)), _) => {
-                        ui.label(RichText::new(*name).size(18.0).strong());
                     }
                     (None, _) => {
                         let (title, hint) = match kind {
