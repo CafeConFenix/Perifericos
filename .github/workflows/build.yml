@@ -4,13 +4,20 @@ name: build-and-release
 # nuevo (v0.1.1, v0.1.2...) con el ejecutable adjunto.
 on:
   push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
+    permissions:
+      contents: write
     runs-on: windows-latest
     env:
       APP_VERSION: 0.1.${{ github.run_number }}
