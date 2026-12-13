@@ -1,5 +1,12 @@
 # Periféricos
 
+<p align="center">
+  <a href="https://github.com/CafeConFenix/Perifericos/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/CafeConFenix/Perifericos?label=última%20versión"></a>
+  <img alt="Descargas" src="https://img.shields.io/github/downloads/CafeConFenix/Perifericos/total?label=descargas">
+  <img alt="Estrellas" src="https://img.shields.io/github/stars/CafeConFenix/Perifericos?style=flat&label=estrellas">
+  <img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-blue">
+</p>
+
 Una sola app, en Rust, para controlar el ratón ROG Gladius III Wireless AimPoint, los cascos Logitech G733 y el teclado RK-M75. Ligera: un solo ejecutable, sin servicios, y en reposo no repinta la ventana (solo busca dispositivos cada 3 s). Vive en la bandeja del sistema.
 
 ## Cómo sacar una versión
