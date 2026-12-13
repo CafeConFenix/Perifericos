@@ -45,6 +45,10 @@ Abajo del menú lateral hay un botón **Buscar actualizaciones**. Al subir a Git
 **público** (si es privado, GitHub no deja descargar sin credenciales). La primera vez que uses esta
 función tienes que instalar a mano la versión que la incluye.
 
+## Licencia y dependencias
+
+El código original de este repositorio se distribuye bajo la [licencia MIT](LICENSE). Las bibliotecas de Rust y otros componentes de terceros conservan sus propias licencias y avisos; consulta sus metadatos y archivos de licencia upstream antes de redistribuir binarios o componentes por separado. Las referencias de protocolo indicadas arriba se reconocen en `THIRD_PARTY_NOTICES.md`.
+
 ## Navegación
 
 **Inicio** muestra una tarjeta por periférico (dibujo, nombre y estado); al pulsarla se abre la página de ese
