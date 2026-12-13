@@ -4,7 +4,7 @@ Una sola app, en Rust, para controlar el ratón ROG Gladius III Wireless AimPoin
 
 ## Cómo sacar una versión
 
-Sube el contenido de esta carpeta a GitHub. El workflow `.github/workflows/build.yml` prueba el núcleo, compila y crea solo un release (`v0.1.1`, `v0.1.2`...) con `Perifericos.exe` adjunto. Esa versión se ve en la barra lateral de la app.
+Al subir cambios de código a `main` (`Cargo.toml`, `Cargo.lock` o `crates/`), el workflow `.github/workflows/build.yml` prueba el núcleo, compila y publica una release (`v0.1.1`, `v0.1.2`...) con `Perifericos.exe` adjunto. Los cambios solo documentales no generan versiones. También se puede lanzar manualmente desde Actions. Esa versión se ve en la barra lateral de la app.
 
 ## Estructura
 
