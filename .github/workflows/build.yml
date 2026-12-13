@@ -1,7 +1,7 @@
 name: build-and-release
 
-# Cada vez que se sube algo: prueba el núcleo, compila el .exe y publica un release
-# nuevo (v0.1.1, v0.1.2...) con el ejecutable adjunto.
+# Los cambios de código en main prueban el núcleo, compilan el .exe y publican
+# una release nueva (v0.1.1, v0.1.2...). Los cambios documentales no publican.
 on:
   push:
     branches: [main]
