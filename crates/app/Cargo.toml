@@ -3,6 +3,7 @@ name = "periferico"
 version = "0.1.0"
 edition = "2021"
 description = "Control unificado de teclado, ratón y cascos"
+license = "MIT"
 build = "build.rs"
 
 [dependencies]
