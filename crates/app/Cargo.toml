@@ -1,4 +1,5 @@
 [package]
+# Dependency upgrades are validated by the Windows pull-request workflow.
 name = "periferico"
 version = "0.1.0"
 edition = "2021"
