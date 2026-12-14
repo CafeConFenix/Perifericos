@@ -1,4 +1,5 @@
 [package]
+# Dependency upgrades are validated by the Windows pull-request workflow.
 name = "periferico"
 version = "0.1.0"
 edition = "2021"
@@ -8,9 +9,9 @@ build = "build.rs"
 
 [dependencies]
 periferico-core = { path = "../core" }
-eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["glow", "default_fonts"] }
 hidapi = { version = "2", default-features = false, features = ["windows-native"] }
-tray-icon = { version = "0.19", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
