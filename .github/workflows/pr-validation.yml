@@ -1,0 +1,41 @@
+name: Pull request validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - ".github/workflows/pr-validation.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Refresh upgraded dependencies
+        run: cargo update -p eframe -p tray-icon
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Build Windows application
+        run: cargo build --release -p periferico
+      - name: Commit refreshed lockfile
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if (-not (git diff --quiet -- Cargo.lock)) {
+            git add Cargo.lock
+            git commit -m "chore: refresh Cargo.lock for upgraded dependencies"
+            git push origin HEAD:${{ github.event.pull_request.head.ref }}
+          }
